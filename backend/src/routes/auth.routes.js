@@ -47,6 +47,7 @@ router.post(
 router.post('/refresh', authController.refresh);
 router.post('/logout', authController.logout);
 router.get('/me', authenticate, authController.me);
+router.delete('/me', authenticate, authController.deleteMe);
 router.patch(
   '/profile',
   authenticate,

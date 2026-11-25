@@ -1257,6 +1257,64 @@ export async function deleteUserAvatar(userId) {
   return { user: mapUser(updated), avatarUrl: null };
 }
 
+/** Delivery states where a parcel or escrow is in progress for the other party. */
+const ACTIVE_DELIVERY_STATUSES = [
+  'bid_accepted',
+  'matched',
+  'ready_for_handoff',
+  'collected',
+  'in_transit',
+  'disputed',
+];
+
+/**
+ * Permanently deletes the signed-in user's own account. Related rows are removed
+ * by the schema's ON DELETE CASCADE / SET NULL rules. Blocked while the user is
+ * part of an in-progress delivery so the other party's parcel/escrow is not lost.
+ */
+export async function deleteOwnAccount(userId) {
+  const user = await findUserById(userId);
+  if (!user) throw new AppError('User not found', 404, 'NOT_FOUND');
+  if (user.is_admin) {
+    throw new AppError('Admin accounts cannot be deleted from the app', 400, 'VALIDATION_ERROR');
+  }
+
+  const { rows: active } = await pool.query(
+    `SELECT COUNT(*)::int AS count
+       FROM deliveries
+      WHERE (sender_id = $1 OR traveler_id = $1 OR receiver_id = $1)
+        AND status::text = ANY($2::text[])`,
+    [userId, ACTIVE_DELIVERY_STATUSES]
+  );
+  if (active[0].count > 0) {
+    throw new AppError(
+      'You have deliveries in progress. Complete or cancel them before deleting your account.',
+      409,
+      'ACTIVE_DELIVERIES'
+    );
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `DELETE FROM otp_codes WHERE lower(contact) = lower($1) OR contact = $2`,
+      [user.email, user.phone || '']
+    );
+    const { rowCount } = await client.query(`DELETE FROM users WHERE id = $1`, [userId]);
+    if (rowCount !== 1) throw new AppError('User not found', 404, 'NOT_FOUND');
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  console.log(`[auth] account deleted by user: ${userId}`);
+  return { message: 'Account deleted' };
+}
+
 export async function registerFcmToken(userId, { token, platform, preferredLanguage }) {
   const fcm = await import('./fcm.service.js');
   await fcm.registerDeviceToken(userId, { token, platform });

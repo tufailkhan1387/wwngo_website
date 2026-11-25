@@ -176,6 +176,11 @@ export const me = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { user } });
 });
 
+export const deleteMe = asyncHandler(async (req, res) => {
+  const result = await authService.deleteOwnAccount(req.user.id);
+  res.json({ success: true, data: result });
+});
+
 export const updateProfile = asyncHandler(async (req, res) => {
   const result = await authService.updateUserProfile(req.user.id, req.body);
   res.json({ success: true, data: result });
