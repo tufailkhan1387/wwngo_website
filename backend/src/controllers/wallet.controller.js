@@ -1,6 +1,11 @@
 import * as walletService from '../services/wallet.service.js';
 import * as fxService from '../services/fx.service.js';
 import { asyncHandler } from '../utils/errors.js';
+import { pool } from '../db/pool.js';
+import {
+  resolveTravelerFeePresentment,
+  travelerFeeUsdCents,
+} from '../utils/fees.js';
 
 /**
  * GET /api/v1/wallet?role=sender
@@ -68,6 +73,31 @@ export const confirmTopUp = asyncHandler(async (req, res) => {
 export const getPaymentsConfig = asyncHandler(async (_req, res) => {
   const data = await walletService.getPaymentsConfigAsync();
   res.json({ success: true, data });
+});
+
+/**
+ * GET /api/v1/wallet/traveler-fee
+ * Server-resolved traveler fee from the user's country_code (never trust client amounts).
+ */
+export const getTravelerFee = asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT country_code FROM users WHERE id = $1 LIMIT 1`,
+    [req.user.id]
+  );
+  const countryCode = rows[0]?.country_code || null;
+  const presentment = resolveTravelerFeePresentment(countryCode);
+  const usdCents = await travelerFeeUsdCents(countryCode);
+  res.json({
+    success: true,
+    data: {
+      countryCode,
+      amountCents: presentment.amountCents,
+      currency: presentment.currency,
+      isEurope: presentment.isEurope,
+      usdCents,
+      minWalletUsdCents: usdCents,
+    },
+  });
 });
 
 /**

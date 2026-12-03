@@ -4,6 +4,8 @@ import * as walletRepo from '../repositories/wallet.repository.js';
 import {
   minWalletCentsForRole,
   minWalletCentsForSenderCreate,
+  resolveTravelerFeePresentment,
+  travelerFeeUsdCents,
 } from '../utils/fees.js';
 
 export const MIN_WALLET_RESERVE_CENTS = 200; // $2.00 default (sender/receiver)
@@ -37,15 +39,31 @@ export async function requireKycApproved(req, _res, next) {
 export function requireWalletMinimum(role = 'traveler') {
   return async (req, _res, next) => {
     try {
-      const minCents = minWalletCentsForRole(role);
+      let minCents = minWalletCentsForRole(role);
+      let message = `Wallet must have at least $${(minCents / 100).toFixed(2)} available`;
+
+      if (String(role).toLowerCase() === 'traveler') {
+        const { rows } = await pool.query(
+          `SELECT country_code FROM users WHERE id = $1 LIMIT 1`,
+          [req.user.id]
+        );
+        const countryCode = rows[0]?.country_code || null;
+        const presentment = resolveTravelerFeePresentment(countryCode);
+        minCents = await travelerFeeUsdCents(countryCode);
+        const label =
+          presentment.currency === 'EUR'
+            ? `€${(presentment.amountCents / 100).toFixed(2)}`
+            : `$${(presentment.amountCents / 100).toFixed(2)}`;
+        message = `Wallet must have at least ${label} available (≈ $${(minCents / 100).toFixed(2)} USD)`;
+      }
+
       const wallet = await walletRepo.getWallet(req.user.id);
       if (Number(wallet.available_cents) < minCents) {
         return next(
-          new AppError(
-            `Wallet must have at least $${(minCents / 100).toFixed(2)} available`,
-            403,
-            'INSUFFICIENT_WALLET'
-          )
+          new AppError(message, 403, 'INSUFFICIENT_WALLET', {
+            minWalletUsdCents: minCents,
+            role,
+          })
         );
       }
       next();

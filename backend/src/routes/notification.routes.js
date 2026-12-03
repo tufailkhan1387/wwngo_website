@@ -14,5 +14,6 @@ router.get('/stream', authenticate, roleQuery, validate, notificationController.
 router.get('/unread-count', authenticate, roleQuery, validate, notificationController.unreadCount);
 router.patch('/:id/read', authenticate, notificationController.markRead);
 router.post('/mark-all-read', authenticate, notificationController.markAllRead);
+router.post('/clear-all', authenticate, roleQuery, validate, notificationController.clearAll);
 
 export default router;

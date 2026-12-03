@@ -20,6 +20,14 @@ router.get('/users', asyncHandler(async (req, res) => {
   res.json({ success: true, data: { users } });
 }));
 
+router.get('/avatar-requests', asyncHandler(async (req, res) => {
+  const requests = await adminService.listPendingAvatarRequests({
+    limit: Number(req.query.limit) || 50,
+    offset: Number(req.query.offset) || 0,
+  });
+  res.json({ success: true, data: { requests } });
+}));
+
 router.get('/users/:id', asyncHandler(async (req, res) => {
   const detail = await adminService.getUserDetail(req.params.id);
   res.json({ success: true, data: detail });
@@ -63,6 +71,16 @@ router.post('/users/:id/suspend', asyncHandler(async (req, res) => {
 
 router.post('/users/:id/unsuspend', asyncHandler(async (req, res) => {
   const user = await adminService.suspendUser(req.params.id, { suspend: false });
+  res.json({ success: true, data: { user } });
+}));
+
+router.post('/users/:id/avatar/approve', asyncHandler(async (req, res) => {
+  const user = await adminService.approvePendingAvatar(req.params.id);
+  res.json({ success: true, data: { user } });
+}));
+
+router.post('/users/:id/avatar/reject', asyncHandler(async (req, res) => {
+  const user = await adminService.rejectPendingAvatar(req.params.id);
   res.json({ success: true, data: { user } });
 }));
 

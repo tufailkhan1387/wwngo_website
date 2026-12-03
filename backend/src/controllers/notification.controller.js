@@ -30,6 +30,14 @@ export const markAllRead = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
+export const clearAll = asyncHandler(async (req, res) => {
+  const data = await notificationService.clearAll(
+    req.user.id,
+    req.query.role || req.body?.role
+  );
+  res.json({ success: true, data });
+});
+
 export const streamNotifications = asyncHandler(async (req, res) => {
   const role = String(req.query.role || '').toLowerCase();
   const userId = String(req.user.id);

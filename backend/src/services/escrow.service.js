@@ -6,8 +6,8 @@ import {
   resolveSenderPlatformFeeCents,
   receiverPlatformFeeCents,
   senderPaysReceiverFee,
-  travelerHandoffFeeCents,
-  travelerPlatformFeeCents,
+  resolveTravelerFeePresentment,
+  travelerFeeUsdCents,
   platformFeeDescription,
 } from '../utils/fees.js';
 
@@ -15,8 +15,28 @@ function dollarsToCents(amount) {
   return Math.round(Number(amount) * 100);
 }
 
+async function getUserCountryCode(userId) {
+  const { rows } = await pool.query(
+    `SELECT country_code FROM users WHERE id = $1 LIMIT 1`,
+    [userId]
+  );
+  return rows[0]?.country_code || null;
+}
+
+async function resolveTravelerFeeForUser(userId) {
+  const countryCode = await getUserCountryCode(userId);
+  const presentment = resolveTravelerFeePresentment(countryCode);
+  const usdCents = await travelerFeeUsdCents(countryCode);
+  return { countryCode, presentment, usdCents };
+}
+
 function formatUsdFromCents(cents) {
   return `$${(Number(cents) / 100).toFixed(2)}`;
+}
+
+function formatMoneyFromCents(cents, currency = 'USD') {
+  const major = (Number(cents) / 100).toFixed(2);
+  return String(currency).toUpperCase() === 'EUR' ? `€${major}` : `$${major}`;
 }
 
 function platformFeeRoute(role, shipmentId) {
@@ -44,8 +64,55 @@ async function notifyPlatformFeeCharged({
   walletCents,
   cardCents,
   shipmentId,
+  presentmentCurrency = null,
+  presentmentAmountCents = null,
 }) {
-  const total = formatUsdFromCents(amountCents);
+  // Traveler Europe fees: show € presentment (not USD ledger conversion like $5.36).
+  let currency = 'USD';
+  let totalCents = amountCents;
+  let walletDisplayCents = walletCents;
+  let cardDisplayCents = cardCents;
+  const presentment = String(presentmentCurrency || '').trim().toUpperCase();
+  if (
+    String(role).toLowerCase() === 'traveler' &&
+    presentment === 'EUR' &&
+    Number.isInteger(Number(presentmentAmountCents)) &&
+    Number(presentmentAmountCents) > 0
+  ) {
+    currency = 'EUR';
+    totalCents = Number(presentmentAmountCents);
+    const usdTotal = Math.max(1, Number(amountCents) || 1);
+    if (Number(walletCents) > 0 && Number(cardCents) > 0) {
+      walletDisplayCents = Math.round(
+        (Number(walletCents) / usdTotal) * totalCents
+      );
+      cardDisplayCents = Math.max(0, totalCents - walletDisplayCents);
+    } else if (Number(cardCents) > 0) {
+      walletDisplayCents = 0;
+      cardDisplayCents = totalCents;
+    } else {
+      walletDisplayCents = totalCents;
+      cardDisplayCents = 0;
+    }
+  } else if (String(role).toLowerCase() === 'traveler') {
+    try {
+      const feeInfo = await resolveTravelerFeeForUser(userId);
+      if (feeInfo.presentment.currency === 'EUR') {
+        currency = 'EUR';
+        totalCents = feeInfo.presentment.amountCents;
+        walletDisplayCents = Number(walletCents) > 0 ? totalCents : 0;
+        cardDisplayCents = Number(cardCents) > 0 && Number(walletCents) <= 0
+          ? totalCents
+          : Number(cardCents) > 0
+            ? Math.max(0, totalCents - walletDisplayCents)
+            : 0;
+      }
+    } catch (_) {
+      // Keep USD formatting if country lookup fails.
+    }
+  }
+
+  const total = formatMoneyFromCents(totalCents, currency);
   const shipmentLabel = shipmentId ? String(shipmentId) : 'your delivery';
   const fromWallet = Number(walletCents) > 0;
   const fromCard = Number(cardCents) > 0;
@@ -54,7 +121,7 @@ async function notifyPlatformFeeCharged({
   if (fromWallet && fromCard) {
     body =
       `${total} platform fee paid for ${shipmentLabel} ` +
-      `(${formatUsdFromCents(walletCents)} from wallet + ${formatUsdFromCents(cardCents)} from card).`;
+      `(${formatMoneyFromCents(walletDisplayCents, currency)} from wallet + ${formatMoneyFromCents(cardDisplayCents, currency)} from card).`;
   } else if (fromCard) {
     body = `${total} platform fee deducted from your card for ${shipmentLabel}.`;
   } else {
@@ -92,6 +159,9 @@ export async function chargeWalletOrCard({
   allowPaymentRequired = true,
   /** Force notification wording: 'wallet' | 'card' | 'mixed' | null (detect). */
   paidVia = null,
+  /** Optional Stripe presentment for traveler Europe fees (e.g. EUR). */
+  presentmentCurrency = null,
+  presentmentAmountCents = null,
 }) {
   const cents = Number(amountCents);
   if (cents <= 0) return { charged: false, amountCents: 0 };
@@ -114,10 +184,38 @@ export async function chargeWalletOrCard({
   if (shortfall > 0) {
     if (stripeService.isConfigured() && allowPaymentRequired) {
       const walletService = await import('./wallet.service.js');
+      let chargeCents = shortfall;
+      let chargeCurrency = 'USD';
+      const presentment = String(presentmentCurrency || 'USD').trim().toUpperCase();
+      if (
+        presentment &&
+        presentment !== 'USD' &&
+        Number.isInteger(Number(presentmentAmountCents)) &&
+        Number(presentmentAmountCents) > 0
+      ) {
+        // Present the traveler fee in EUR (etc.) instead of a USD shortfall PI.
+        chargeCurrency = presentment;
+        if (shortfall >= cents) {
+          chargeCents = Number(presentmentAmountCents);
+        } else {
+          const fxService = await import('./fx.service.js');
+          const fx = await fxService.convertAmount({
+            fromCurrency: 'USD',
+            toCurrency: presentment,
+            amountCents: shortfall,
+          });
+          chargeCents = Number(fx.convertedAmountCents);
+        }
+      }
       const payment = await walletService.createTopUpPaymentIntent(
         userId,
         role,
-        shortfall
+        chargeCents,
+        chargeCurrency,
+        {
+          displayCurrency: chargeCurrency,
+          displayAmountCents: chargeCents,
+        }
       );
       // Retarget pending metadata purpose for escrow shortfall webhook.
       throw new AppError(
@@ -127,7 +225,9 @@ export async function chargeWalletOrCard({
         {
           paymentIntentId: payment.paymentIntentId,
           clientSecret: payment.clientSecret,
-          amountCents: shortfall,
+          amountCents: payment.amountCents ?? shortfall,
+          chargeAmountCents: chargeCents,
+          currency: chargeCurrency,
           role,
           purpose: 'escrow_shortfall',
         }
@@ -179,6 +279,8 @@ export async function chargeWalletOrCard({
       walletCents: notifyWallet,
       cardCents: notifyCard,
       shipmentId,
+      presentmentCurrency,
+      presentmentAmountCents,
     });
   }
 
@@ -475,7 +577,8 @@ async function chargeBookingPlatformFees({ delivery, deliveryPublicId }) {
     );
   }
 
-  const travelerFee = travelerPlatformFeeCents(category);
+  const travelerFeeInfo = await resolveTravelerFeeForUser(travelerId);
+  const travelerFee = travelerFeeInfo.usdCents;
   const travelerAlreadyPaidCents = await netPlatformFeeCentsForUser(
     travelerId,
     'traveler',
@@ -491,6 +594,8 @@ async function chargeBookingPlatformFees({ delivery, deliveryPublicId }) {
         description: platformFeeDescription(deliveryPublicId),
         shipmentId: deliveryPublicId,
         allowPaymentRequired: false,
+        presentmentCurrency: travelerFeeInfo.presentment.currency,
+        presentmentAmountCents: travelerFeeInfo.presentment.amountCents,
       });
     } catch (err) {
       throw new AppError(
@@ -714,9 +819,8 @@ export async function freezeEscrowForDelivery(deliveryPublicId) {
 }
 
 async function travelerHandoffAlreadyPaid(travelerId, deliveryPublicId) {
-  // Require the full traveler fee ($3). A prior undercharge (e.g. old $2
-  // Document rate) must not count as paid.
-  const expected = travelerPlatformFeeCents();
+  // Require the full country-based traveler fee. A prior undercharge must not count as paid.
+  const { usdCents: expected } = await resolveTravelerFeeForUser(travelerId);
   const net = await netPlatformFeeCentsForUser(travelerId, 'traveler', deliveryPublicId);
   return net >= expected;
 }
@@ -757,7 +861,8 @@ export async function assertTravelerCanPayHandoffFee(
   }
   if (await travelerHandoffAlreadyPaid(travelerId, deliveryPublicId)) return;
 
-  const feeCents = travelerHandoffFeeCents(parcelCategory);
+  const feeInfo = await resolveTravelerFeeForUser(travelerId);
+  const feeCents = feeInfo.usdCents;
   const alreadyPaidCents = await netPlatformFeeCentsForUser(
     travelerId,
     'traveler',
@@ -774,10 +879,31 @@ export async function assertTravelerCanPayHandoffFee(
   if (!stripeService.isConfigured()) return;
 
   const walletService = await import('./wallet.service.js');
+  let chargeCents = shortfall;
+  let chargeCurrency = 'USD';
+  if (feeInfo.presentment.currency === 'EUR') {
+    chargeCurrency = 'EUR';
+    if (shortfall >= dueCents) {
+      chargeCents = feeInfo.presentment.amountCents;
+    } else {
+      const fxService = await import('./fx.service.js');
+      const fx = await fxService.convertAmount({
+        fromCurrency: 'USD',
+        toCurrency: 'EUR',
+        amountCents: shortfall,
+      });
+      chargeCents = Number(fx.convertedAmountCents);
+    }
+  }
   const payment = await walletService.createTopUpPaymentIntent(
     travelerId,
     'traveler',
-    shortfall
+    chargeCents,
+    chargeCurrency,
+    {
+      displayCurrency: chargeCurrency,
+      displayAmountCents: chargeCents,
+    }
   );
   throw new AppError(
     'Card payment required to cover wallet shortfall',
@@ -786,7 +912,9 @@ export async function assertTravelerCanPayHandoffFee(
     {
       paymentIntentId: payment.paymentIntentId,
       clientSecret: payment.clientSecret,
-      amountCents: shortfall,
+      amountCents: payment.amountCents ?? shortfall,
+      chargeAmountCents: chargeCents,
+      currency: chargeCurrency,
       role: 'traveler',
       purpose: 'escrow_shortfall',
     }
@@ -794,7 +922,7 @@ export async function assertTravelerCanPayHandoffFee(
 }
 
 /**
- * Traveler platform fee ($3 Document and Object).
+ * Traveler platform fee (Europe €5 / non-Europe $5).
  * Normally collected at Pay Now; kept as an idempotent safety net at NFC CP1.
  * Safe to call again (skips if already paid).
  */
@@ -814,7 +942,8 @@ export async function chargeTravelerHandoffFee(
     await walletService.confirmTopUp(travelerId, paymentIntentId);
   }
 
-  const feeCents = travelerHandoffFeeCents(parcelCategory);
+  const feeInfo = await resolveTravelerFeeForUser(travelerId);
+  const feeCents = feeInfo.usdCents;
   const alreadyPaidCents = await netPlatformFeeCentsForUser(
     travelerId,
     'traveler',
@@ -831,6 +960,8 @@ export async function chargeTravelerHandoffFee(
     description: platformFeeDescription(deliveryPublicId),
     shipmentId: deliveryPublicId,
     allowPaymentRequired,
+    presentmentCurrency: feeInfo.presentment.currency,
+    presentmentAmountCents: feeInfo.presentment.amountCents,
   });
   return { charged: true, feeCents: dueCents };
 }

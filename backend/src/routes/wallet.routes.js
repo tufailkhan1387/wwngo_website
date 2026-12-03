@@ -36,6 +36,7 @@ const amountCentsBody = body('amountCents')
 router.use(authenticate);
 
 router.get('/payments/config', walletController.getPaymentsConfig);
+router.get('/traveler-fee', walletController.getTravelerFee);
 
 router.post(
   '/fx/quote',

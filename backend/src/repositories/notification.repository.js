@@ -91,6 +91,14 @@ export async function markAllRead(userId, role) {
   );
 }
 
+export async function clearAll(userId, role) {
+  await pool.query(
+    `DELETE FROM notifications
+     WHERE user_id = $1 AND role = $2`,
+    [userId, role]
+  );
+}
+
 /** Mark unread inbox items that deep-link to a given route (exact match). */
 export async function markUnreadByRoute(userId, role, route) {
   const { rows } = await pool.query(

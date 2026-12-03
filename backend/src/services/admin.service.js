@@ -10,7 +10,8 @@ import { mapNotification } from './notification.service.js';
 export async function listUsers({ limit = 50, offset = 0 } = {}) {
   const { rows } = await pool.query(
     `SELECT id, name, email, phone, role, kyc_status, account_status, is_admin,
-            rating, review_count, created_at
+            rating, review_count, avatar_url, pending_avatar_url,
+            avatar_review_status, pending_avatar_submitted_at, created_at
      FROM users
      ORDER BY created_at DESC
      LIMIT $1 OFFSET $2`,
@@ -119,6 +120,109 @@ export async function suspendUser(userId, { suspend = true } = {}) {
   return rows[0];
 }
 
+async function _resolveUserId(userId) {
+  const { rows } = await pool.query(
+    `SELECT id FROM users
+     WHERE id::text = $1 OR LOWER(email) = LOWER($1)
+     LIMIT 1`,
+    [userId]
+  );
+  if (!rows[0]) throw new AppError('User not found', 404, 'NOT_FOUND');
+  return rows[0].id;
+}
+
+/** List users with a pending profile photo awaiting Admin review. */
+export async function listPendingAvatarRequests({ limit = 50, offset = 0 } = {}) {
+  const { rows } = await pool.query(
+    `SELECT
+       id, name, email, phone, role,
+       avatar_url, pending_avatar_url, avatar_review_status,
+       pending_avatar_submitted_at, updated_at, created_at
+     FROM users
+     WHERE pending_avatar_url IS NOT NULL
+       AND avatar_review_status = 'pending'
+     ORDER BY pending_avatar_submitted_at DESC NULLS LAST, updated_at DESC
+     LIMIT $1 OFFSET $2`,
+    [limit, offset]
+  );
+  return rows;
+}
+
+/** Promote pending profile photo to the live avatar (Admin approval). */
+export async function approvePendingAvatar(userId) {
+  const id = await _resolveUserId(userId);
+  const { rows } = await pool.query(
+    `UPDATE users
+     SET avatar_url = pending_avatar_url,
+         pending_avatar_url = NULL,
+         avatar_review_status = 'approved',
+         pending_avatar_submitted_at = NULL,
+         updated_at = NOW()
+     WHERE id = $1
+       AND pending_avatar_url IS NOT NULL
+     RETURNING
+       id, name, email, phone, country_code, bio, role,
+       rating, review_count, wallet_balance, is_verified,
+       kyc_status, account_status, is_admin,
+       email_verified, phone_verified, avatar_url, pending_avatar_url,
+       avatar_review_status, pending_avatar_submitted_at,
+       created_at, updated_at`,
+    [id]
+  );
+  if (!rows[0]) {
+    throw new AppError('No pending profile photo to approve', 400, 'VALIDATION_ERROR');
+  }
+
+  const user = rows[0];
+  try {
+    await sendPushToUser(user.id, {
+      title: 'Profile photo approved',
+      body: 'Your new profile photo is now visible on WWNGO.',
+    });
+  } catch (_) {
+    // Non-fatal — approval already persisted.
+  }
+
+  return user;
+}
+
+/** Discard a pending profile photo change (Admin rejection). */
+export async function rejectPendingAvatar(userId) {
+  const id = await _resolveUserId(userId);
+  const { rows } = await pool.query(
+    `UPDATE users
+     SET pending_avatar_url = NULL,
+         avatar_review_status = 'rejected',
+         pending_avatar_submitted_at = NULL,
+         updated_at = NOW()
+     WHERE id = $1
+       AND pending_avatar_url IS NOT NULL
+     RETURNING
+       id, name, email, phone, country_code, bio, role,
+       rating, review_count, wallet_balance, is_verified,
+       kyc_status, account_status, is_admin,
+       email_verified, phone_verified, avatar_url, pending_avatar_url,
+       avatar_review_status, pending_avatar_submitted_at,
+       created_at, updated_at`,
+    [id]
+  );
+  if (!rows[0]) {
+    throw new AppError('No pending profile photo to reject', 400, 'VALIDATION_ERROR');
+  }
+
+  const user = rows[0];
+  try {
+    await sendPushToUser(user.id, {
+      title: 'Profile photo not approved',
+      body: 'Your profile photo change was not approved. Please upload another photo.',
+    });
+  } catch (_) {
+    // Non-fatal — rejection already persisted.
+  }
+
+  return user;
+}
+
 export async function deleteUser(userId, { actorId = null } = {}) {
   const { rows: existingRows } = await pool.query(
     `SELECT id, email, name, role, is_admin
@@ -149,6 +253,17 @@ export async function deleteUser(userId, { actorId = null } = {}) {
         WHERE user_id = $1 AND revoked_at IS NULL`,
       [existing.id]
     );
+    const normalizedEmail = String(existing.email || '').trim().toLowerCase();
+    if (normalizedEmail) {
+      await client.query(
+        `INSERT INTO deleted_accounts (email, phone, deleted_user_id)
+         VALUES ($1, NULL, $2)
+         ON CONFLICT (email) DO UPDATE
+           SET deleted_user_id = EXCLUDED.deleted_user_id,
+               deleted_at = NOW()`,
+        [normalizedEmail, existing.id]
+      );
+    }
     const { rows } = await client.query(
       `DELETE FROM users WHERE id = $1 RETURNING id, email, name, role`,
       [existing.id]
@@ -309,7 +424,8 @@ export async function updateUser(userId, patch = {}, { actorId = null } = {}) {
          id, name, email, phone, country_code, bio, role,
          rating, review_count, wallet_balance, is_verified,
          kyc_status, account_status, is_admin,
-         email_verified, phone_verified, avatar_url,
+         email_verified, phone_verified, avatar_url, pending_avatar_url,
+         avatar_review_status, pending_avatar_submitted_at,
          created_at, updated_at`,
       params
     );
@@ -491,7 +607,8 @@ export async function getUserDetail(userId) {
        id, name, email, phone, country_code, bio, role,
        rating, review_count, wallet_balance, is_verified,
        kyc_status, account_status, is_admin,
-       email_verified, phone_verified, avatar_url,
+       email_verified, phone_verified, avatar_url, pending_avatar_url,
+       avatar_review_status, pending_avatar_submitted_at,
        created_at, updated_at
      FROM users
      WHERE id::text = $1 OR LOWER(email) = LOWER($1)

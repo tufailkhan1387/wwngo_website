@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   ApiError,
+  approveUserAvatar,
   getUserDetail,
+  rejectUserAvatar,
   suspendUser,
   unsuspendUser,
   updateUser,
@@ -225,6 +227,37 @@ export default function UserDetailPage() {
   const { user, wallets = [], ledger = [], deliveries = [], trips = [] } = detail;
   const suspended = user.account_status === 'suspended';
   const deviceTokens = detail.device_token_count ?? 0;
+  const pendingAvatarUrl = resolveMediaUrl(user.pending_avatar_url);
+  const liveAvatarUrl = resolveMediaUrl(user.avatar_url);
+
+  async function reviewPendingAvatar(action) {
+    setActionLoading(true);
+    setToast('');
+    try {
+      const data =
+        action === 'approve'
+          ? await approveUserAvatar(id)
+          : await rejectUserAvatar(id);
+      const nextUser = data?.user || data;
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              user: { ...prev.user, ...(nextUser || {}) },
+            }
+          : prev,
+      );
+      setToast(
+        action === 'approve'
+          ? 'Profile photo approved.'
+          : 'Pending profile photo rejected.',
+      );
+    } catch (err) {
+      setToast(err instanceof ApiError ? err.message : 'Avatar review failed');
+    } finally {
+      setActionLoading(false);
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -236,6 +269,11 @@ export default function UserDetailPage() {
             {user.is_admin ? (
               <span className="rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-brand uppercase">
                 Admin
+              </span>
+            ) : null}
+            {pendingAvatarUrl ? (
+              <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-warning uppercase ring-1 ring-inset ring-amber-600/15">
+                Photo pending
               </span>
             ) : null}
             <span
@@ -291,6 +329,47 @@ export default function UserDetailPage() {
 
       <div className="grid gap-4 xl:grid-cols-3">
         <section className="space-y-4 xl:col-span-2">
+          <Card title="Profile photo">
+            <div className="flex flex-wrap gap-6">
+              <div className="space-y-2">
+                <div className="text-[11px] font-semibold tracking-[0.08em] text-muted uppercase">
+                  Live (approved)
+                </div>
+                <AvatarThumb url={liveAvatarUrl} name={user.name} />
+              </div>
+              {pendingAvatarUrl ? (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold tracking-[0.08em] text-warning uppercase">
+                    Pending review
+                  </div>
+                  <AvatarThumb url={pendingAvatarUrl} name={user.name} />
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={actionLoading || editing}
+                      onClick={() => reviewPendingAvatar('approve')}
+                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionLoading || editing}
+                      onClick={() => reviewPendingAvatar('reject')}
+                      className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-danger hover:bg-red-100 disabled:opacity-50"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="self-center text-sm text-muted">
+                  No pending profile photo change.
+                </p>
+              )}
+            </div>
+          </Card>
+
           <Card
             title={editing ? 'Edit profile' : 'Profile'}
             action={
@@ -734,4 +813,36 @@ function InfoGrid({ items }) {
 
 function Empty({ text }) {
   return <div className="text-sm text-muted">{text}</div>;
+}
+
+function resolveMediaUrl(url) {
+  if (!url) return null;
+  const raw = String(url).trim();
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const apiBase = import.meta.env.VITE_API_URL || '/api/v1';
+  try {
+    const origin = new URL(apiBase, window.location.origin).origin;
+    return `${origin}${raw.startsWith('/') ? raw : `/${raw}`}`;
+  } catch {
+    return raw;
+  }
+}
+
+function AvatarThumb({ url, name }) {
+  const initial = (name || '?').trim().charAt(0).toUpperCase() || '?';
+  if (!url) {
+    return (
+      <div className="flex h-20 w-20 items-center justify-center rounded-full bg-slate-100 text-lg font-semibold text-muted">
+        {initial}
+      </div>
+    );
+  }
+  return (
+    <img
+      src={url}
+      alt=""
+      className="h-20 w-20 rounded-full object-cover ring-1 ring-line"
+    />
+  );
 }

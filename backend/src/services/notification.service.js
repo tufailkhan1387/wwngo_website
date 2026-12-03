@@ -68,3 +68,9 @@ export async function markAllRead(userId, role) {
   await notificationRepository.markAllRead(userId, normalized);
   return { ok: true };
 }
+
+export async function clearAll(userId, role) {
+  const normalized = requireRole(role);
+  await notificationRepository.clearAll(userId, normalized);
+  return { ok: true };
+}

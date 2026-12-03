@@ -198,7 +198,9 @@ export async function topUp(userId, role, amountCents, currency = 'USD') {
 
 /**
  * Create Stripe PaymentIntent for wallet top-up; credits on webhook success.
- * Payment currency is always USD (wallet ledger currency).
+ *
+ * Stripe may present in USD or EUR (Europe traveler fee). Wallet ledger credit
+ * is always USD — non-USD charges are converted before pending_topups insert.
  */
 export async function createTopUpPaymentIntent(
   userId,
@@ -209,25 +211,56 @@ export async function createTopUpPaymentIntent(
 ) {
   const stripeService = await import('./stripe.service.js');
   const { pool } = await import('../db/pool.js');
-  // Always charge USD — Stripe account presentment limits must not block top-ups.
-  const currencyCode = 'USD';
+  const chargeCents = Number(amountCents);
+  if (!Number.isInteger(chargeCents) || chargeCents <= 0) {
+    throw new AppError(
+      'Top-up amount must be a positive integer (cents)',
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  const currencyCode = stripeService.normalizeCurrency(currency).toUpperCase();
+  let ledgerUsdCents = chargeCents;
+  let exchangeRate = Number(fxMeta.exchangeRate ?? 1) || 1;
+  let quoteId = fxMeta.quoteId ? String(fxMeta.quoteId) : '';
+
+  if (currencyCode !== 'USD') {
+    const fxService = await import('./fx.service.js');
+    const fx = await fxService.convertAmount({
+      fromCurrency: currencyCode,
+      toCurrency: 'USD',
+      amountCents: chargeCents,
+    });
+    ledgerUsdCents = Number(fx.convertedAmountCents);
+    exchangeRate = Number(fx.exchangeRate ?? exchangeRate) || exchangeRate;
+    quoteId = fx.quoteId ? String(fx.quoteId) : quoteId;
+    if (!Number.isInteger(ledgerUsdCents) || ledgerUsdCents <= 0) {
+      throw new AppError(
+        'Converted top-up amount must be a positive USD amount',
+        400,
+        'FX_AMOUNT_INVALID'
+      );
+    }
+  }
 
   let intent;
   try {
     intent = await stripeService.createPaymentIntent({
-      amountCents,
+      amountCents: chargeCents,
       customerId: userId,
       currency: currencyCode,
       metadata: {
         purpose: 'wallet_top_up',
         userId,
         role,
-        amountCents: String(amountCents),
+        amountCents: String(ledgerUsdCents),
+        chargeAmountCents: String(chargeCents),
         currency: currencyCode,
-        displayCurrency: String(fxMeta.displayCurrency || 'USD'),
-        displayAmountCents: String(fxMeta.displayAmountCents ?? amountCents),
-        exchangeRate: String(fxMeta.exchangeRate ?? 1),
-        quoteId: fxMeta.quoteId ? String(fxMeta.quoteId) : '',
+        displayCurrency: String(fxMeta.displayCurrency || currencyCode),
+        displayAmountCents: String(fxMeta.displayAmountCents ?? chargeCents),
+        exchangeRate: String(exchangeRate),
+        quoteId,
       },
     });
   } catch (err) {
@@ -243,7 +276,7 @@ export async function createTopUpPaymentIntent(
       `INSERT INTO pending_topups (user_id, role, amount_cents, stripe_payment_intent_id)
        VALUES ($1, $2, $3, $4)
        ON CONFLICT (stripe_payment_intent_id) DO NOTHING`,
-      [userId, walletRepo.normalizeRole(role), amountCents, intent.id]
+      [userId, walletRepo.normalizeRole(role), ledgerUsdCents, intent.id]
     );
   } catch (err) {
     console.error('[wallet] pending_topups insert failed:', err.message);
@@ -260,7 +293,8 @@ export async function createTopUpPaymentIntent(
   return {
     paymentIntentId: intent.id,
     clientSecret: intent.client_secret,
-    amountCents,
+    amountCents: ledgerUsdCents,
+    chargeAmountCents: chargeCents,
     currency: currencyCode,
     role,
     requiresPayment: true,

@@ -29,8 +29,9 @@ import {
 const USER_COLUMNS = `
   id, name, email, phone, country_code, bio, rating, review_count,
   wallet_balance, is_verified, kyc_status, account_status, created_at,
-  email_verified, phone_verified, role, avatar_url, login_otp_verified_at,
-  is_admin, preferred_language
+  email_verified, phone_verified, role, avatar_url, pending_avatar_url,
+  avatar_review_status, pending_avatar_submitted_at,
+  login_otp_verified_at, is_admin, preferred_language
 `;
 
 const ALLOWED_LANGUAGES = [
@@ -108,6 +109,8 @@ function mapUser(row) {
     phoneVerified: Boolean(row.phone_verified),
     role: row.role ?? null,
     avatarUrl: row.avatar_url || null,
+    pendingAvatarUrl: row.pending_avatar_url || null,
+    avatarReviewStatus: row.avatar_review_status || 'none',
     preferredLanguage: normalizePreferredLanguage(row.preferred_language),
     memberSince: createdAt.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
     createdAt: row.created_at,
@@ -206,6 +209,47 @@ async function findUserByEmail(email) {
   return rows[0] || null;
 }
 
+async function wasEmailPermanentlyDeleted(email) {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return false;
+  const { rows } = await pool.query(
+    `SELECT 1 FROM deleted_accounts WHERE email = $1 LIMIT 1`,
+    [normalized]
+  );
+  return rows.length > 0;
+}
+
+async function assertLoginEmailExists(email) {
+  if (await wasEmailPermanentlyDeleted(email)) {
+    throw new AppError(
+      'This account no longer exists.',
+      401,
+      'ACCOUNT_DELETED'
+    );
+  }
+  throw new AppError('Invalid email or password', 401, 'INVALID_CREDENTIALS');
+}
+
+async function recordDeletedAccount({ email, phone = null, userId = null, client = pool }) {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return;
+  await client.query(
+    `INSERT INTO deleted_accounts (email, phone, deleted_user_id)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (email) DO UPDATE
+       SET phone = EXCLUDED.phone,
+           deleted_user_id = EXCLUDED.deleted_user_id,
+           deleted_at = NOW()`,
+    [normalized, phone || null, userId]
+  );
+}
+
+async function clearDeletedAccountRecord(email, client = pool) {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return;
+  await client.query(`DELETE FROM deleted_accounts WHERE email = $1`, [normalized]);
+}
+
 async function findUserByPhone(phone) {
   const { rows } = await pool.query(
     `SELECT ${USER_COLUMNS}, password_hash FROM users WHERE phone = $1`,
@@ -269,6 +313,7 @@ export async function registerUser({
     );
 
     const user = mapUser(rows[0]);
+    await clearDeletedAccountRecord(normalizedEmail);
     const accessToken = signAccessToken(user);
     const refresh = await createRefreshToken(user.id);
 
@@ -290,7 +335,7 @@ export async function loginUser({ email, password }) {
   let userRow = await findUserByEmail(email);
   if (!userRow) {
     console.warn('[AUTH] login rejected: no account for that email');
-    throw new AppError('Invalid email or password', 401, 'INVALID_CREDENTIALS');
+    await assertLoginEmailExists(email);
   }
 
   userRow = await clearExpiredLockout(userRow);
@@ -334,7 +379,7 @@ export async function sendPasswordLoginOtp({ email, password }) {
   let userRow = await findUserByEmail(email);
   if (!userRow) {
     console.warn('[AUTH] password-otp/send rejected: no account for that email');
-    throw new AppError('Invalid email or password', 401, 'INVALID_CREDENTIALS');
+    await assertLoginEmailExists(email);
   }
 
   userRow = await clearExpiredLockout(userRow);
@@ -410,7 +455,7 @@ export async function completePasswordLoginOtp({ email, password, code }) {
 
   const userRow = await findUserByEmail(email);
   if (!userRow) {
-    throw new AppError('Invalid email or password', 401, 'INVALID_CREDENTIALS');
+    await assertLoginEmailExists(email);
   }
 
   const unlocked = await clearExpiredLockout(userRow);
@@ -1220,9 +1265,26 @@ export async function verifyCrossVerificationOtp(userId, { method, code }) {
   return { user: mapUser(updated), message: 'Contact verified' };
 }
 
-export async function uploadUserAvatar(userId, file) {
+function _truthyFlag(value) {
+  if (value === true || value === 1) return true;
+  if (typeof value !== 'string') return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true' || normalized === 'yes';
+}
+
+/**
+ * Upload a profile photo.
+ * Default: store as pending approval (Edit Profile), even when avatar_url is null.
+ * Signup may pass applyImmediately=true so the first photo goes live.
+ */
+export async function uploadUserAvatar(userId, file, options = {}) {
   if (!file?.buffer?.length) {
     throw new AppError('Avatar image is required', 400, 'VALIDATION_ERROR');
+  }
+
+  const existing = await findUserById(userId);
+  if (!existing) {
+    throw new AppError('User not found', 404, 'NOT_FOUND');
   }
 
   const { storeFile } = await import('./storage.service.js');
@@ -1238,23 +1300,66 @@ export async function uploadUserAvatar(userId, file) {
     originalName: file.originalname,
   });
 
-  await pool.query(
-    `UPDATE users SET avatar_url = $2, updated_at = NOW() WHERE id = $1`,
-    [userId, stored.publicUrl]
-  );
+  // Signup-only: apply immediately when explicitly requested and there is no live photo yet.
+  // Edit Profile never sends this flag, so changes always create a pending request.
+  const applyImmediately =
+    _truthyFlag(options.applyImmediately) && !existing.avatar_url;
+
+  if (applyImmediately) {
+    // Signup first photo goes live with no review badge (Approved is for Admin review only).
+    await pool.query(
+      `UPDATE users
+       SET avatar_url = $2,
+           pending_avatar_url = NULL,
+           avatar_review_status = 'none',
+           pending_avatar_submitted_at = NULL,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [userId, stored.publicUrl]
+    );
+  } else {
+    await pool.query(
+      `UPDATE users
+       SET pending_avatar_url = $2,
+           avatar_review_status = 'pending',
+           pending_avatar_submitted_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $1`,
+      [userId, stored.publicUrl]
+    );
+  }
 
   const updated = await findUserById(userId);
-  return { user: mapUser(updated), avatarUrl: stored.publicUrl };
+  const user = mapUser(updated);
+  return {
+    user,
+    avatarUrl: user.avatarUrl,
+    pendingAvatarUrl: user.pendingAvatarUrl,
+    avatarReviewStatus: user.avatarReviewStatus,
+    pendingApproval: !applyImmediately,
+  };
 }
 
 export async function deleteUserAvatar(userId) {
   await pool.query(
-    `UPDATE users SET avatar_url = NULL, updated_at = NOW() WHERE id = $1`,
+    `UPDATE users
+     SET avatar_url = NULL,
+         pending_avatar_url = NULL,
+         avatar_review_status = 'none',
+         pending_avatar_submitted_at = NULL,
+         updated_at = NOW()
+     WHERE id = $1`,
     [userId]
   );
 
   const updated = await findUserById(userId);
-  return { user: mapUser(updated), avatarUrl: null };
+  const user = mapUser(updated);
+  return {
+    user,
+    avatarUrl: null,
+    pendingAvatarUrl: null,
+    avatarReviewStatus: user.avatarReviewStatus,
+  };
 }
 
 /** Delivery states where a parcel or escrow is in progress for the other party. */
@@ -1301,6 +1406,12 @@ export async function deleteOwnAccount(userId) {
       `DELETE FROM otp_codes WHERE lower(contact) = lower($1) OR contact = $2`,
       [user.email, user.phone || '']
     );
+    await recordDeletedAccount({
+      email: user.email,
+      phone: user.phone,
+      userId,
+      client,
+    });
     const { rowCount } = await client.query(`DELETE FROM users WHERE id = $1`, [userId]);
     if (rowCount !== 1) throw new AppError('User not found', 404, 'NOT_FOUND');
     await client.query('COMMIT');

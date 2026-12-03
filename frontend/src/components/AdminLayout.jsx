@@ -12,6 +12,12 @@ const navSections = [
     label: 'Management',
     items: [
       { to: '/admin/users', label: 'Users', icon: UsersIcon, match: 'users' },
+      {
+        to: '/admin/profile-photo-requests',
+        label: 'Profile Photo Requests',
+        icon: PhotoRequestsIcon,
+        match: 'exact',
+      },
       { to: '/admin/trips', label: 'Trips', icon: TripsIcon, match: 'exact' },
       {
         to: '/admin/deliveries',
@@ -45,6 +51,10 @@ const pageMeta = {
   '/admin/users': {
     title: 'User Management',
     subtitle: 'Review accounts, KYC status, and access controls',
+  },
+  '/admin/profile-photo-requests': {
+    title: 'Profile Photo Requests',
+    subtitle: 'Review pending profile photo changes before they go live',
   },
   '/admin/trips': {
     title: 'Trips',
@@ -227,6 +237,25 @@ function UsersIcon({ className }) {
         d="M4.5 20.2a7.5 7.5 0 0 1 15 0"
         stroke="currentColor"
         strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function PhotoRequestsIcon({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M4.5 7.5A2.5 2.5 0 0 1 7 5h10a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 17 19H7a2.5 2.5 0 0 1-2.5-2.5v-9Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      />
+      <circle cx="12" cy="12" r="2.75" stroke="currentColor" strokeWidth="1.8" />
+      <path
+        d="M8 8.25h.01"
+        stroke="currentColor"
+        strokeWidth="2.4"
         strokeLinecap="round"
       />
     </svg>

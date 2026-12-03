@@ -264,6 +264,11 @@ export default function UsersPage() {
                                   Admin
                                 </span>
                               ) : null}
+                              {user.pending_avatar_url ? (
+                                <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-warning uppercase ring-1 ring-inset ring-amber-600/15">
+                                  Photo pending
+                                </span>
+                              ) : null}
                             </div>
                             <div className="truncate text-xs text-muted">{user.email}</div>
                             <div className="truncate text-[11px] text-slate-400">

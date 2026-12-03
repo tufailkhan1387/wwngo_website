@@ -69,11 +69,17 @@ export async function apiRequest(path, { method = 'GET', body, auth = true } = {
   }
 
   if (!response.ok || payload?.success === false) {
+    const status = response.status;
+    const code = payload?.error?.code;
+    // Expired admin sessions should not keep a stale token around.
+    if (auth && (status === 401 || code === 'INVALID_TOKEN' || code === 'TOKEN_EXPIRED')) {
+      clearSession();
+    }
     throw new ApiError(
-      payload?.error?.message || `Request failed (${response.status})`,
+      payload?.error?.message || `Request failed (${status})`,
       {
-        status: response.status,
-        code: payload?.error?.code,
+        status,
+        code,
       },
     );
   }
@@ -142,6 +148,24 @@ export async function updateUser(id, patch) {
   return apiRequest(`/admin/users/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: patch,
+  });
+}
+
+export async function listAvatarRequests({ limit = 50, offset = 0 } = {}) {
+  return apiRequest(
+    `/admin/avatar-requests?limit=${limit}&offset=${offset}`,
+  );
+}
+
+export async function approveUserAvatar(id) {
+  return apiRequest(`/admin/users/${encodeURIComponent(id)}/avatar/approve`, {
+    method: 'POST',
+  });
+}
+
+export async function rejectUserAvatar(id) {
+  return apiRequest(`/admin/users/${encodeURIComponent(id)}/avatar/reject`, {
+    method: 'POST',
   });
 }
 

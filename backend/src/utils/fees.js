@@ -1,17 +1,120 @@
-/** Platform fee rules aligned with product spec (USD cents). */
+/** Platform fee rules aligned with product spec (USD cents unless noted). */
 
 export const MIN_WALLET_SENDER_CENTS = 200; // $2
 export const MIN_WALLET_RECEIVER_CENTS = 200; // $2
-export const MIN_WALLET_TRAVELER_CENTS = 300; // $3
 
-/** Traveler platform fee — always $3 for Document and Object. */
-export const TRAVELER_PLATFORM_FEE_CENTS = 300;
+/** Legacy traveler min — superseded by country-based traveler fee helpers below. */
+export const MIN_WALLET_TRAVELER_CENTS = 500;
+
+/**
+ * Traveler platform / trip fee presentment amount (minor units).
+ * Europe → EUR 5.00 · Non-Europe → USD 5.00
+ */
+export const TRAVELER_FEE_AMOUNT_CENTS = 500;
+
+/** ISO-3166 alpha-2 countries treated as Europe for traveler pricing. */
+export const EUROPE_TRAVELER_COUNTRY_CODES = new Set([
+  'AL', // Albania
+  'AD', // Andorra
+  'AT', // Austria
+  'BY', // Belarus
+  'BE', // Belgium
+  'BA', // Bosnia and Herzegovina
+  'BG', // Bulgaria
+  'HR', // Croatia
+  'CZ', // Czechia
+  'DK', // Denmark
+  'EE', // Estonia
+  'FI', // Finland
+  'FR', // France
+  'DE', // Germany
+  'GR', // Greece
+  'HU', // Hungary
+  'IS', // Iceland
+  'IE', // Ireland
+  'IT', // Italy
+  'LV', // Latvia
+  'LI', // Liechtenstein
+  'LT', // Lithuania
+  'LU', // Luxembourg
+  'MT', // Malta
+  'MD', // Moldova
+  'MC', // Monaco
+  'ME', // Montenegro
+  'NL', // Netherlands
+  'MK', // North Macedonia
+  'NO', // Norway
+  'PL', // Poland
+  'PT', // Portugal
+  'RO', // Romania
+  'RU', // Russia
+  'SM', // San Marino
+  'RS', // Serbia
+  'SK', // Slovakia
+  'SI', // Slovenia
+  'ES', // Spain
+  'SE', // Sweden
+  'CH', // Switzerland
+  'UA', // Ukraine
+  'VA', // Vatican City (Holy See)
+]);
+
+/** @deprecated Use TRAVELER_FEE_AMOUNT_CENTS + resolveTravelerFeePresentment. */
+export const TRAVELER_PLATFORM_FEE_CENTS = TRAVELER_FEE_AMOUNT_CENTS;
 
 export const MAX_TRAVELER_REQUESTS_PER_DELIVERY = 2;
 export const MAX_MEETUP_LOCATIONS = 3;
 
 export function isDocumentCategory(category) {
   return String(category || '').toLowerCase() === 'documents';
+}
+
+export function normalizeCountryCode(countryCode) {
+  const code = String(countryCode || '').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(code) ? code : '';
+}
+
+export function isEuropeTravelerCountry(countryCode) {
+  const code = normalizeCountryCode(countryCode);
+  return code !== '' && EUROPE_TRAVELER_COUNTRY_CODES.has(code);
+}
+
+/**
+ * Traveler fee presentment by profile country.
+ * Backend always resolves this from the user's stored country_code — never trust client amounts.
+ */
+export function resolveTravelerFeePresentment(countryCode) {
+  const europe = isEuropeTravelerCountry(countryCode);
+  return {
+    amountCents: TRAVELER_FEE_AMOUNT_CENTS,
+    currency: europe ? 'EUR' : 'USD',
+    isEurope: europe,
+  };
+}
+
+/**
+ * Convert traveler presentment fee into USD cents for the wallet ledger.
+ */
+export async function travelerFeeUsdCents(countryCode) {
+  const presentment = resolveTravelerFeePresentment(countryCode);
+  if (presentment.currency === 'USD') {
+    return presentment.amountCents;
+  }
+
+  const fxService = await import('../services/fx.service.js');
+  try {
+    const fx = await fxService.convertAmount({
+      fromCurrency: presentment.currency,
+      toCurrency: 'USD',
+      amountCents: presentment.amountCents,
+    });
+    const converted = Number(fx.convertedAmountCents);
+    if (Number.isInteger(converted) && converted > 0) return converted;
+  } catch (_) {
+    // Local/dev fallback when Stripe FX Quotes are unavailable.
+  }
+  // Approx EUR→USD fallback so gates still work offline.
+  return Math.round(presentment.amountCents * 1.08);
 }
 
 /** Sender covers receiver platform fee when share is 0 (receiver owes nothing). */
@@ -70,9 +173,12 @@ export function receiverPlatformFeeCents(category, paysReceiverFee = false) {
   return 200;
 }
 
+/**
+ * @deprecated Prefer travelerFeeUsdCents(countryCode). Kept for call sites that
+ * still pass only category; returns non-Europe USD amount.
+ */
 export function travelerPlatformFeeCents(_category) {
-  // Always $3 — Document and Object (category ignored).
-  return TRAVELER_PLATFORM_FEE_CENTS;
+  return TRAVELER_FEE_AMOUNT_CENTS;
 }
 
 export function travelerHandoffFeeCents(category) {

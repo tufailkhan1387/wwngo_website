@@ -154,6 +154,41 @@ export async function convertAmount({
     };
   }
 
+  // Local/dev fallback when Stripe is not configured.
+  if (!isConfigured()) {
+    const MOCK_USD_PER_UNIT = {
+      eur: 1.08,
+      gbp: 1.27,
+      cad: 0.74,
+      aud: 0.66,
+      inr: 0.012,
+    };
+    let rate;
+    if (to === 'usd' && MOCK_USD_PER_UNIT[from]) {
+      rate = MOCK_USD_PER_UNIT[from];
+    } else if (from === 'usd' && MOCK_USD_PER_UNIT[to]) {
+      rate = 1 / MOCK_USD_PER_UNIT[to];
+    } else {
+      rate = 1;
+    }
+    const fromMajor = cents / minorFactor(from);
+    const convertedAmountCents = Math.round(fromMajor * rate * minorFactor(to));
+    return {
+      quoteId: null,
+      fromCurrency: from.toUpperCase(),
+      toCurrency: to.toUpperCase(),
+      amountCents: cents,
+      convertedAmountCents,
+      exchangeRate: rate,
+      baseRate: rate,
+      fxFeeRate: 0,
+      lockDuration: 'none',
+      lockStatus: 'active',
+      created: Math.floor(Date.now() / 1000),
+      mock: true,
+    };
+  }
+
   const quote = await createFxQuote({ fromCurrency: from, toCurrency: to });
   const rateEntry = quote?.rates?.[from];
   if (!rateEntry) {

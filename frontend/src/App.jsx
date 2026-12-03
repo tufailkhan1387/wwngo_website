@@ -11,6 +11,7 @@ import EscrowsPage from './pages/EscrowsPage';
 import LoginPage from './pages/LoginPage';
 import NfcAuditPage from './pages/NfcAuditPage';
 import TripsPage from './pages/TripsPage';
+import ProfilePhotoRequestsPage from './pages/ProfilePhotoRequestsPage';
 import UserDetailPage from './pages/UserDetailPage';
 import UsersPage from './pages/UsersPage';
 import SiteRoot from './site/SiteRoot';
@@ -80,6 +81,10 @@ export default function App() {
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="users/:id" element={<UserDetailPage />} />
+        <Route
+          path="profile-photo-requests"
+          element={<ProfilePhotoRequestsPage />}
+        />
         <Route path="trips" element={<TripsPage />} />
         <Route path="deliveries" element={<DeliveriesPage />} />
         <Route path="deliveries/:id" element={<DeliveryDetailPage />} />

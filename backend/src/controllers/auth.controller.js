@@ -305,7 +305,9 @@ export const updateRole = asyncHandler(async (req, res) => {
 });
 
 export const uploadAvatar = asyncHandler(async (req, res) => {
-  const result = await authService.uploadUserAvatar(req.user.id, req.file);
+  const result = await authService.uploadUserAvatar(req.user.id, req.file, {
+    applyImmediately: req.body?.applyImmediately,
+  });
   res.json({ success: true, data: result });
 });
 
