@@ -8,20 +8,7 @@ import {
   rejectUserAvatar,
 } from '../lib/api';
 import { formatDateTime, formatLabel } from '../lib/format';
-
-function resolveMediaUrl(url) {
-  if (!url) return null;
-  const raw = String(url).trim();
-  if (!raw) return null;
-  if (/^https?:\/\//i.test(raw)) return raw;
-  const apiBase = import.meta.env.VITE_API_URL || '/api/v1';
-  try {
-    const origin = new URL(apiBase, window.location.origin).origin;
-    return `${origin}${raw.startsWith('/') ? raw : `/${raw}`}`;
-  } catch {
-    return raw;
-  }
-}
+import { resolveMediaUrl } from '../lib/media';
 
 function PhotoCompare({ url, name, label }) {
   const initial = (name || '?').trim().charAt(0).toUpperCase() || '?';

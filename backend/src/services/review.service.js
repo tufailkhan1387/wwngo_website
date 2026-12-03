@@ -24,6 +24,7 @@ function mapReview(row) {
     id: row.id,
     reviewerName,
     initial: initialFromName(reviewerName),
+    avatarUrl: row.reviewer_avatar_url || null,
     rating: Number(row.rating),
     text: row.body,
     date: formatReviewDate(row.created_at),

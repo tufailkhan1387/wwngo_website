@@ -74,6 +74,7 @@ export async function listTripsForTraveler(travelerId, { limit = 50, offset = 0 
   const { rows } = await pool.query(
     `SELECT t.*,
             u.name AS traveler_name,
+            u.avatar_url AS traveler_avatar_url,
             u.rating AS traveler_rating,
             u.review_count AS traveler_review_count,
             ${LINKED_DELIVERY_PUBLIC_ID_SQL}
@@ -91,6 +92,7 @@ export async function findTripById(tripId) {
   const { rows } = await pool.query(
     `SELECT t.*,
             u.name AS traveler_name,
+            u.avatar_url AS traveler_avatar_url,
             u.rating AS traveler_rating,
             u.review_count AS traveler_review_count,
             u.bio AS traveler_bio
@@ -106,6 +108,7 @@ export async function findTripByIdForTraveler(tripId, travelerId) {
   const { rows } = await pool.query(
     `SELECT t.*,
             u.name AS traveler_name,
+            u.avatar_url AS traveler_avatar_url,
             u.rating AS traveler_rating,
             u.review_count AS traveler_review_count,
             ${LINKED_DELIVERY_PUBLIC_ID_SQL}
@@ -121,6 +124,7 @@ export async function findTripByPublicIdForTraveler(publicId, travelerId) {
   const { rows } = await pool.query(
     `SELECT t.*,
             u.name AS traveler_name,
+            u.avatar_url AS traveler_avatar_url,
             u.rating AS traveler_rating,
             u.review_count AS traveler_review_count,
             ${LINKED_DELIVERY_PUBLIC_ID_SQL}
@@ -272,6 +276,7 @@ export async function listOpenTripsForDiscover({ limit = 50, offset = 0, tripTyp
   const { rows } = await pool.query(
     `SELECT t.*,
             u.name AS traveler_name,
+            u.avatar_url AS traveler_avatar_url,
             u.rating AS traveler_rating,
             u.review_count AS traveler_review_count,
             u.bio AS traveler_bio
@@ -291,6 +296,7 @@ export async function findOpenTripByPublicId(publicId) {
   const { rows } = await pool.query(
     `SELECT t.*,
             u.name AS traveler_name,
+            u.avatar_url AS traveler_avatar_url,
             u.rating AS traveler_rating,
             u.review_count AS traveler_review_count,
             u.bio AS traveler_bio
@@ -311,6 +317,7 @@ export async function findDiscoverableTripByPublicId(publicId) {
   const { rows } = await pool.query(
     `SELECT t.*,
             u.name AS traveler_name,
+            u.avatar_url AS traveler_avatar_url,
             u.rating AS traveler_rating,
             u.review_count AS traveler_review_count,
             u.bio AS traveler_bio
@@ -360,6 +367,7 @@ export async function listOpenTripsForDestinationMatch({
   const { rows } = await pool.query(
     `SELECT t.*,
             u.name AS traveler_name,
+            u.avatar_url AS traveler_avatar_url,
             u.rating AS traveler_rating,
             u.review_count AS traveler_review_count,
             u.bio AS traveler_bio

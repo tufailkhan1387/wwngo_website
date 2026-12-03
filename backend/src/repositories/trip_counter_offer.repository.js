@@ -33,6 +33,7 @@ const OFFER_SELECT = `
          ) AS photos,
          t.public_id AS trip_public_id,
          u.name AS sender_name,
+         u.avatar_url AS sender_avatar_url,
          u.rating AS sender_rating
 `;
 
@@ -69,6 +70,7 @@ const SENDER_OFFER_SELECT = `
          ) AS photos,
          t.public_id AS trip_public_id,
          traveler.name AS traveler_name,
+         traveler.avatar_url AS traveler_avatar_url,
          traveler.rating AS traveler_rating,
          traveler.review_count AS traveler_review_count,
          traveler.bio AS traveler_bio,

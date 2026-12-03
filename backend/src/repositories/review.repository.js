@@ -16,7 +16,8 @@ export async function listForReviewee(revieweeId, role, { limit = 20 } = {}) {
        r.shipment_id,
        r.role,
        r.created_at,
-       u.name AS reviewer_name
+       u.name AS reviewer_name,
+       u.avatar_url AS reviewer_avatar_url
      FROM reviews r
      INNER JOIN users u ON u.id = r.reviewer_id
      WHERE r.reviewee_id = $1

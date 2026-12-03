@@ -117,6 +117,7 @@ function mapSenderRequest(row) {
     senderId: row.sender_id,
     senderName,
     senderInitial: senderName[0].toUpperCase(),
+    senderAvatarUrl: row.sender_avatar_url || null,
     senderRating: row.sender_rating != null ? Number(row.sender_rating) : null,
     acceptDueAt: row.accept_due_at || null,
     createdAt: row.created_at,
@@ -302,6 +303,7 @@ export async function listTravelerRequestsForDelivery(senderId, deliveryIdOrPubl
     tripId: row.trip_id,
     tripPublicId: row.trip_public_id,
     travelerName: row.traveler_name || 'Traveler',
+    travelerAvatarUrl: row.traveler_avatar_url || null,
     createdAt: row.created_at,
   }));
 }

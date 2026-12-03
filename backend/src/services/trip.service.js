@@ -99,6 +99,7 @@ export function mapTrip(row) {
     publicId: row.public_id,
     travelerId: row.traveler_id,
     travelerName: row.traveler_name || null,
+    travelerAvatarUrl: row.traveler_avatar_url || null,
     travelerRating: row.traveler_rating != null ? Number(row.traveler_rating) : null,
     travelerReviewCount:
       row.traveler_review_count != null ? Number(row.traveler_review_count) : null,

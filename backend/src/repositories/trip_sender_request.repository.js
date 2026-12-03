@@ -112,6 +112,7 @@ const REQUEST_SELECT = `
           t.travel_date AS trip_travel_date,
           t.luggage_capacity_kg AS trip_luggage_capacity_kg,
           u.name AS sender_name,
+          u.avatar_url AS sender_avatar_url,
           u.email AS sender_email,
           u.rating AS sender_rating
 `;
@@ -172,7 +173,8 @@ export async function listActiveRequestsForDelivery(deliveryId) {
             r.created_at,
             t.id AS trip_id,
             t.public_id AS trip_public_id,
-            u.name AS traveler_name
+            u.name AS traveler_name,
+            u.avatar_url AS traveler_avatar_url
      FROM trip_sender_requests r
      INNER JOIN trips t ON t.id = r.trip_id
      INNER JOIN users u ON u.id = r.traveler_id

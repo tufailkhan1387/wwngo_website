@@ -41,6 +41,10 @@ export async function listConversationsForUser(userId, { threadType = null } = {
               WHEN c.participant_a_id = $1 THEN ub.name
               ELSE ua.name
             END AS peer_name,
+            CASE
+              WHEN c.participant_a_id = $1 THEN ub.avatar_url
+              ELSE ua.avatar_url
+            END AS peer_avatar_url,
             (
               SELECT CASE
                        WHEN m.is_image THEN '📷 Photo'
@@ -100,7 +104,11 @@ export async function findConversationForUser(conversationId, userId) {
             CASE
               WHEN c.participant_a_id = $2 THEN ub.name
               ELSE ua.name
-            END AS peer_name
+            END AS peer_name,
+            CASE
+              WHEN c.participant_a_id = $2 THEN ub.avatar_url
+              ELSE ua.avatar_url
+            END AS peer_avatar_url
      FROM conversations c
      JOIN deliveries d ON d.id = c.delivery_id
      JOIN users ua ON ua.id = c.participant_a_id

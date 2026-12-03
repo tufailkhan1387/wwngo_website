@@ -20,6 +20,7 @@ import {
   formatMoney,
   tripRouteLabel,
 } from '../lib/format';
+import { resolveMediaUrl } from '../lib/media';
 
 const ROLE_OPTIONS = ['sender', 'traveler', 'receiver'];
 const KYC_OPTIONS = ['pending', 'submitted', 'approved', 'rejected'];
@@ -815,19 +816,6 @@ function Empty({ text }) {
   return <div className="text-sm text-muted">{text}</div>;
 }
 
-function resolveMediaUrl(url) {
-  if (!url) return null;
-  const raw = String(url).trim();
-  if (!raw) return null;
-  if (/^https?:\/\//i.test(raw)) return raw;
-  const apiBase = import.meta.env.VITE_API_URL || '/api/v1';
-  try {
-    const origin = new URL(apiBase, window.location.origin).origin;
-    return `${origin}${raw.startsWith('/') ? raw : `/${raw}`}`;
-  } catch {
-    return raw;
-  }
-}
 
 function AvatarThumb({ url, name }) {
   const initial = (name || '?').trim().charAt(0).toUpperCase() || '?';

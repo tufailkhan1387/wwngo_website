@@ -97,8 +97,11 @@ export async function findDeliveryByIdForSender(deliveryId, senderId) {
   const { rows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
-            r.name AS receiver_name
+            t.avatar_url AS traveler_avatar_url,
+            r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url
      FROM deliveries d
      LEFT JOIN users s ON s.id = d.sender_id
      LEFT JOIN users t ON t.id = d.traveler_id
@@ -113,8 +116,11 @@ export async function findDeliveryByPublicIdForSender(publicId, senderId) {
   const { rows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
-            r.name AS receiver_name
+            t.avatar_url AS traveler_avatar_url,
+            r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url
      FROM deliveries d
      LEFT JOIN users s ON s.id = d.sender_id
      LEFT JOIN users t ON t.id = d.traveler_id
@@ -130,8 +136,11 @@ export async function findDeliveryByPublicIdForUser(publicId, userId) {
   const { rows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
-            r.name AS receiver_name
+            t.avatar_url AS traveler_avatar_url,
+            r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url
      FROM deliveries d
      LEFT JOIN users s ON s.id = d.sender_id
      LEFT JOIN users t ON t.id = d.traveler_id
@@ -150,8 +159,11 @@ export async function listDeliveriesForSender(senderId, { limit = 50, offset = 0
   const { rows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
-            r.name AS receiver_name
+            t.avatar_url AS traveler_avatar_url,
+            r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url
      FROM deliveries d
      LEFT JOIN users s ON s.id = d.sender_id
      LEFT JOIN users t ON t.id = d.traveler_id
@@ -168,8 +180,11 @@ export async function listDeliveriesForTraveler(travelerId, { limit = 50, offset
   const { rows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
+            t.avatar_url AS traveler_avatar_url,
             r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url,
             COALESCE(tr.public_id, req_tr.public_id) AS trip_public_id
      FROM deliveries d
      LEFT JOIN users s ON s.id = d.sender_id
@@ -205,8 +220,11 @@ export async function findDeliveryByIdForTraveler(id, travelerId) {
   const { rows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
+            t.avatar_url AS traveler_avatar_url,
             r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url,
             tr.public_id AS trip_public_id
      FROM deliveries d
      LEFT JOIN users s ON s.id = d.sender_id
@@ -223,8 +241,11 @@ export async function findDeliveryByPublicIdForTraveler(publicId, travelerId) {
   const { rows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
+            t.avatar_url AS traveler_avatar_url,
             r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url,
             tr.public_id AS trip_public_id
      FROM deliveries d
      LEFT JOIN users s ON s.id = d.sender_id
@@ -249,8 +270,11 @@ export async function findDeliveryByTripPublicIdForTraveler(
   const { rows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
+            t.avatar_url AS traveler_avatar_url,
             r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url,
             tr.public_id AS trip_public_id
      FROM deliveries d
      INNER JOIN trips tr ON tr.id = d.trip_id
@@ -269,8 +293,11 @@ export async function findDeliveryByTripPublicIdForTraveler(
   const { rows: requestRows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
+            t.avatar_url AS traveler_avatar_url,
             r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url,
             tr.public_id AS trip_public_id
      FROM trip_sender_requests tsr
      INNER JOIN trips tr ON tr.id = tsr.trip_id
@@ -299,8 +326,11 @@ export async function findDeliveryByPublicIdForTravelerRequest(
   const { rows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
+            t.avatar_url AS traveler_avatar_url,
             r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url,
             tr.public_id AS trip_public_id
      FROM deliveries d
      INNER JOIN trip_sender_requests tsr ON tsr.delivery_id = d.id
@@ -391,8 +421,11 @@ export async function listDeliveriesForReceiver(
   const { rows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
-            r.name AS receiver_name
+            t.avatar_url AS traveler_avatar_url,
+            r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url
      FROM deliveries d
      LEFT JOIN users s ON s.id = d.sender_id
      LEFT JOIN users t ON t.id = d.traveler_id
@@ -417,8 +450,11 @@ export async function findDeliveryByIdForReceiver(
   const { rows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
-            r.name AS receiver_name
+            t.avatar_url AS traveler_avatar_url,
+            r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url
      FROM deliveries d
      LEFT JOIN users s ON s.id = d.sender_id
      LEFT JOIN users t ON t.id = d.traveler_id
@@ -442,8 +478,11 @@ export async function findDeliveryByPublicIdForReceiver(
   const { rows } = await pool.query(
     `SELECT d.*,
             s.name AS sender_name,
+            s.avatar_url AS sender_avatar_url,
             t.name AS traveler_name,
-            r.name AS receiver_name
+            t.avatar_url AS traveler_avatar_url,
+            r.name AS receiver_name,
+            r.avatar_url AS receiver_avatar_url
      FROM deliveries d
      LEFT JOIN users s ON s.id = d.sender_id
      LEFT JOIN users t ON t.id = d.traveler_id

@@ -62,6 +62,7 @@ function mapConversation(row) {
     id: row.id,
     name: peerName,
     initial,
+    avatarUrl: row.peer_avatar_url || null,
     lastMessage,
     lastMessageIsImage: lastIsImage,
     time: formatInboxTime(row.last_message_at || row.updated_at),
@@ -173,6 +174,7 @@ export async function getConversation(userId, conversationId) {
     conversation: {
       id: row.id,
       name: row.peer_name || 'Contact',
+      avatarUrl: row.peer_avatar_url || null,
       shipmentId: row.delivery_public_id || '',
       deliveryId: row.delivery_id,
       unlocked: Boolean(row.unlocked),

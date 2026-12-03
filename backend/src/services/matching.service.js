@@ -171,6 +171,7 @@ export async function listMatchingTravelersForDelivery(senderId, idOrPublicId) {
       travelerId: mapped.travelerId,
       travelerName: mapped.travelerName || 'Traveler',
       initial: initialFromName(mapped.travelerName),
+      avatarUrl: mapped.travelerAvatarUrl || null,
       rating: mapped.travelerRating ?? 0,
       reviewCount: mapped.travelerReviewCount ?? 0,
       bio: mapped.travelerBio || null,

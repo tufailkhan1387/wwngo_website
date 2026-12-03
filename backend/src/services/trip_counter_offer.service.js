@@ -118,6 +118,7 @@ export function mapCounterOffer(row) {
     senderId: row.sender_id,
     senderName,
     senderInitial: senderName[0].toUpperCase(),
+    senderAvatarUrl: row.sender_avatar_url || null,
     senderRating: row.sender_rating != null ? Number(row.sender_rating) : null,
     message: row.message ? String(row.message) : null,
     isAcceptance: Boolean(row.is_acceptance),
@@ -156,6 +157,7 @@ export function mapCounterOfferForSender(row) {
     travelerId: row.traveler_id,
     travelerName,
     travelerInitial: travelerName[0].toUpperCase(),
+    travelerAvatarUrl: row.traveler_avatar_url || null,
     travelerRating:
       row.traveler_rating != null ? Number(row.traveler_rating) : null,
     travelerReviewCount: Number(row.traveler_review_count) || 0,
