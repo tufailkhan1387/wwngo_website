@@ -244,12 +244,27 @@ export async function createTopUpPaymentIntent(
     }
   }
 
+  // Look up Stripe Customer so saved cards appear in Payment Sheet.
+  const { pool: dbPool } = await import('../db/pool.js');
+  let stripeCustomerId = null;
+  try {
+    const { rows: custRows } = await dbPool.query(
+      `SELECT stripe_customer_id FROM users WHERE id = $1`,
+      [userId]
+    );
+    stripeCustomerId = custRows[0]?.stripe_customer_id || null;
+    if (!stripeCustomerId) {
+      stripeCustomerId = await stripeService.ensureStripeCustomer(userId);
+    }
+  } catch (_) {}
+
   let intent;
   try {
     intent = await stripeService.createPaymentIntent({
       amountCents: chargeCents,
       customerId: userId,
       currency: currencyCode,
+      stripeCustomerId,
       metadata: {
         purpose: 'wallet_top_up',
         userId,
@@ -511,6 +526,108 @@ export async function confirmTopUp(userId, paymentIntentId) {
     credited: true,
     ...result.wallet,
     entry: result.entry,
+  };
+}
+
+/**
+ * Charge a saved card (payment method) for a given amount.
+ * Creates a PaymentIntent with confirm:true so it charges off-session.
+ * Returns the same shape as topUp for the client to call confirmTopUp.
+ */
+export async function payWithSavedCard(userId, { role, amountCents, paymentMethodId, currency = 'USD' }) {
+  const cents = Number(amountCents);
+  if (!Number.isInteger(cents) || cents <= 0) {
+    throw new AppError('amountCents must be a positive integer', 400, 'VALIDATION_ERROR');
+  }
+  if (!paymentMethodId) {
+    throw new AppError('paymentMethodId is required', 400, 'VALIDATION_ERROR');
+  }
+
+  const stripeService = await import('./stripe.service.js');
+  if (!stripeService.isConfigured()) {
+    throw new AppError('Stripe is not configured', 503, 'STRIPE_NOT_CONFIGURED');
+  }
+
+  const customerId = await stripeService.ensureStripeCustomer(userId);
+  if (!customerId) {
+    throw new AppError('Could not resolve Stripe customer', 500, 'STRIPE_ERROR');
+  }
+
+  // Ownership: saved PaymentMethod must belong to this user's Stripe Customer.
+  const pmId = String(paymentMethodId).trim();
+  try {
+    const pm = await stripeService.retrievePaymentMethod(pmId);
+    if (!pm?.mock && String(pm?.customer || '') !== String(customerId)) {
+      throw new AppError(
+        'Saved card does not belong to this user',
+        403,
+        'FORBIDDEN'
+      );
+    }
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError(
+      err.message || 'Could not verify saved card',
+      502,
+      'STRIPE_ERROR'
+    );
+  }
+
+  const currencyCode = stripeService.normalizeCurrency(currency).toUpperCase();
+  let ledgerUsdCents = cents;
+  if (currencyCode !== 'USD') {
+    const fxService = await import('./fx.service.js');
+    const fx = await fxService.convertAmount({
+      fromCurrency: currencyCode,
+      toCurrency: 'USD',
+      amountCents: cents,
+    });
+    ledgerUsdCents = Number(fx.convertedAmountCents);
+  }
+
+  let intent;
+  try {
+    intent = await stripeService.createPaymentIntentWithSavedCard({
+      amountCents: cents,
+      customerId,
+      paymentMethodId: pmId,
+      currency: currencyCode,
+      metadata: {
+        purpose: 'wallet_top_up',
+        userId: String(userId),
+        role: walletRepo.normalizeRole(role),
+        amountCents: String(ledgerUsdCents),
+      },
+    });
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError(
+      err.message || 'Card charge failed',
+      502,
+      'STRIPE_ERROR'
+    );
+  }
+
+  if (intent.mock) {
+    throw new AppError('Stripe is not configured', 503, 'STRIPE_NOT_CONFIGURED');
+  }
+
+  // Credit the wallet immediately since the charge is confirmed off-session.
+  if (intent.status === 'succeeded') {
+    await completeTopUpFromPaymentIntent(intent.id, {
+      userId,
+      role: walletRepo.normalizeRole(role),
+      amountCents: ledgerUsdCents,
+    });
+  }
+
+  return {
+    paymentIntentId: intent.id,
+    clientSecret: intent.client_secret,
+    amountCents: ledgerUsdCents,
+    currency: currencyCode,
+    role: walletRepo.normalizeRole(role),
+    status: intent.status,
   };
 }
 

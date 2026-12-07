@@ -151,10 +151,22 @@ export async function updateUser(id, patch) {
   });
 }
 
-export async function listAvatarRequests({ limit = 50, offset = 0 } = {}) {
-  return apiRequest(
-    `/admin/avatar-requests?limit=${limit}&offset=${offset}`,
-  );
+export async function listAvatarRequests({
+  limit = 50,
+  offset = 0,
+  status = 'pending',
+  q = '',
+  sort = 'newest',
+} = {}) {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+    status: String(status || 'pending'),
+    sort: String(sort || 'newest'),
+  });
+  const needle = String(q || '').trim();
+  if (needle) params.set('q', needle);
+  return apiRequest(`/admin/avatar-requests?${params.toString()}`);
 }
 
 export async function approveUserAvatar(id) {

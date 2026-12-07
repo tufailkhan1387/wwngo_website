@@ -42,6 +42,11 @@ router.post('/:id/decline', authenticate, deliveryController.declineDelivery);
 router.post('/:id/receiver-payment', authenticate, deliveryController.submitReceiverPayment);
 router.post('/:id/dispute', authenticate, deliveryController.openDispute);
 router.get('/:id/dispute', authenticate, deliveryController.getOpenDispute);
+router.post(
+  '/:id/handoff-refuse',
+  authenticate,
+  deliveryController.refuseHandoff
+);
 router.post('/:id/cancel', authenticate, deliveryController.cancelDelivery);
 router.patch(
   '/:id',

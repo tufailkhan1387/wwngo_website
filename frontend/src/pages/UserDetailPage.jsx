@@ -10,6 +10,7 @@ import {
   updateUser,
 } from '../lib/api';
 import TestNotificationModal from '../components/TestNotificationModal';
+import { usePendingAvatarCount } from '../context/PendingAvatarCountContext';
 import {
   badgeClass,
   deliveryRouteLabel,
@@ -48,6 +49,7 @@ function formFromUser(user) {
 export default function UserDetailPage() {
   const { id } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { bumpPendingCount } = usePendingAvatarCount();
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -248,6 +250,7 @@ export default function UserDetailPage() {
             }
           : prev,
       );
+      bumpPendingCount(-1);
       setToast(
         action === 'approve'
           ? 'Profile photo approved.'

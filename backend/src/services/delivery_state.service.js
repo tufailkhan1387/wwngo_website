@@ -8,9 +8,10 @@ const TRANSITIONS = {
   bid_accepted: ['ready_for_handoff', 'matched', 'collected', 'cancelled', 'disputed'],
   matched: ['ready_for_handoff', 'collected', 'cancelled', 'disputed'],
   ready_for_handoff: ['collected', 'cancelled', 'disputed'],
-  collected: ['in_transit', 'cancelled', 'disputed'],
-  in_transit: ['delivered', 'disputed'],
+  collected: ['in_transit', 'cancelled', 'disputed', 'handoff_refused'],
+  in_transit: ['delivered', 'disputed', 'handoff_refused'],
   delivered: ['disputed'],
+  handoff_refused: [],
   cancelled: [],
     disputed: ['delivered', 'cancelled', 'bid_accepted', 'matched', 'ready_for_handoff', 'collected', 'in_transit'],
 };
@@ -75,6 +76,7 @@ export async function transitionDelivery({
       collected: 'collected_at',
       in_transit: 'in_transit_at',
       delivered: 'delivered_at',
+      handoff_refused: 'handoff_refused_at',
     };
     const tsField = timestampFields[toStatus];
     if (tsField) {
@@ -131,7 +133,7 @@ export function trackingStepsForStatus(status) {
     'photos_uploaded',
     'collected',
     'in_transit',
-    'delivered',
+    status === 'handoff_refused' ? 'handoff_refused' : 'delivered',
   ];
   const statusIndex = {
     posted: -1,
@@ -142,6 +144,7 @@ export function trackingStepsForStatus(status) {
     collected: 2,
     in_transit: 3,
     delivered: 4,
+    handoff_refused: 4,
     cancelled: -1,
     disputed: -1,
   };

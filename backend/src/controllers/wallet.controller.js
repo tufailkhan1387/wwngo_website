@@ -127,6 +127,81 @@ export const startConnectOnboarding = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
+// ── Saved Payment Methods (cards) ──
+
+export const listSavedCards = asyncHandler(async (req, res) => {
+  const stripeService = await import('../services/stripe.service.js');
+  if (!stripeService.isConfigured()) {
+    return res.json({ success: true, data: { cards: [] } });
+  }
+  const customerId = await stripeService.ensureStripeCustomer(req.user.id);
+  if (!customerId) {
+    return res.json({ success: true, data: { cards: [] } });
+  }
+  const methods = await stripeService.listPaymentMethods(customerId);
+  const cards = methods.map((pm) => ({
+    id: pm.id,
+    brand: pm.card?.brand || 'unknown',
+    last4: pm.card?.last4 || '****',
+    expMonth: pm.card?.exp_month,
+    expYear: pm.card?.exp_year,
+    funding: pm.card?.funding || null,
+  }));
+  res.json({ success: true, data: { cards } });
+});
+
+export const createCardSetupIntent = asyncHandler(async (req, res) => {
+  const stripeService = await import('../services/stripe.service.js');
+  if (!stripeService.isConfigured()) {
+    const { AppError } = await import('../utils/errors.js');
+    throw new AppError(
+      'Stripe is not configured. Cannot save cards.',
+      503,
+      'STRIPE_NOT_CONFIGURED'
+    );
+  }
+  const customerId = await stripeService.ensureStripeCustomer(req.user.id);
+  if (!customerId) {
+    const { AppError } = await import('../utils/errors.js');
+    throw new AppError('Could not create Stripe customer', 500, 'STRIPE_ERROR');
+  }
+  const setupIntent = await stripeService.createSetupIntent(customerId);
+  if (!setupIntent.client_secret) {
+    const { AppError } = await import('../utils/errors.js');
+    throw new AppError('Could not start card setup', 502, 'STRIPE_ERROR');
+  }
+  const pubKey = stripeService.publishableKey();
+  res.json({
+    success: true,
+    data: {
+      setupIntentId: setupIntent.id,
+      clientSecret: setupIntent.client_secret,
+      customerId,
+      publishableKey: pubKey,
+    },
+  });
+});
+
+export const payWithSavedCard = asyncHandler(async (req, res) => {
+  const data = await walletService.payWithSavedCard(req.user.id, {
+    role: req.body.role || 'sender',
+    amountCents: req.body.amountCents,
+    paymentMethodId: req.body.paymentMethodId,
+    currency: req.body.currency,
+  });
+  res.json({ success: true, data });
+});
+
+export const deleteSavedCard = asyncHandler(async (req, res) => {
+  const stripeService = await import('../services/stripe.service.js');
+  if (!stripeService.isConfigured()) {
+    const { AppError } = await import('../utils/errors.js');
+    throw new AppError('Stripe is not configured', 503, 'STRIPE_NOT_CONFIGURED');
+  }
+  await stripeService.detachPaymentMethod(req.params.paymentMethodId);
+  res.json({ success: true });
+});
+
 /**
  * POST /api/v1/wallet/fx/quote
  * body: { fromCurrency|sourceCurrency, toCurrency|targetCurrency, amountCents, useBaseRate? }

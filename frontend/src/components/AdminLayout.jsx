@@ -1,5 +1,9 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import {
+  PendingAvatarCountProvider,
+  usePendingAvatarCount,
+} from '../context/PendingAvatarCountContext';
 
 const navSections = [
   {
@@ -109,7 +113,16 @@ function isNavActive(item, pathname) {
 }
 
 export default function AdminLayout() {
+  return (
+    <PendingAvatarCountProvider>
+      <AdminLayoutShell />
+    </PendingAvatarCountProvider>
+  );
+}
+
+function AdminLayoutShell() {
   const { user, logout } = useAuth();
+  const { pendingCount } = usePendingAvatarCount();
   const navigate = useNavigate();
   const location = useLocation();
   const meta = resolvePageMeta(location.pathname);
@@ -146,6 +159,9 @@ export default function AdminLayout() {
                 <div className="space-y-1">
                   {section.items.map((item) => {
                     const active = isNavActive(item, location.pathname);
+                    const showBadge =
+                      item.to === '/admin/profile-photo-requests' &&
+                      pendingCount > 0;
                     return (
                       <NavLink
                         key={item.to}
@@ -157,8 +173,20 @@ export default function AdminLayout() {
                             : 'text-sidebar-muted hover:bg-sidebar-hover hover:text-white',
                         ].join(' ')}
                       >
-                        <item.icon className="h-4 w-4" />
-                        {item.label}
+                        <item.icon className="h-4 w-4 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        {showBadge ? (
+                          <span
+                            className={[
+                              'inline-flex min-w-[1.25rem] shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none',
+                              active
+                                ? 'bg-white text-brand'
+                                : 'bg-amber-400 text-ink',
+                            ].join(' ')}
+                          >
+                            {pendingCount > 99 ? '99+' : pendingCount}
+                          </span>
+                        ) : null}
                       </NavLink>
                     );
                   })}

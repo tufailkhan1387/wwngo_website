@@ -21,11 +21,14 @@ router.get('/users', asyncHandler(async (req, res) => {
 }));
 
 router.get('/avatar-requests', asyncHandler(async (req, res) => {
-  const requests = await adminService.listPendingAvatarRequests({
+  const data = await adminService.listPendingAvatarRequests({
     limit: Number(req.query.limit) || 50,
     offset: Number(req.query.offset) || 0,
+    status: req.query.status || 'pending',
+    q: req.query.q || '',
+    sort: req.query.sort || 'newest',
   });
-  res.json({ success: true, data: { requests } });
+  res.json({ success: true, data });
 }));
 
 router.get('/users/:id', asyncHandler(async (req, res) => {

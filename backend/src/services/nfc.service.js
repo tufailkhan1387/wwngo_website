@@ -1,14 +1,29 @@
 import crypto from 'crypto';
 import { pool } from '../db/pool.js';
+import { env } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
 import { resolveDeliveryId } from '../utils/delivery_resolve.js';
 import * as deliveryState from './delivery_state.service.js';
 import * as escrowService from './escrow.service.js';
 import * as chatRepository from '../repositories/chat.repository.js';
 import * as notificationCreateService from './notification_create.service.js';
+import * as handoverOtpService from './handover_otp.service.js';
 
 function hashDevice(deviceId) {
   return crypto.createHash('sha256').update(String(deviceId || 'unknown')).digest('hex');
+}
+
+/** Block client-side simulated taps outside development (no proximity). */
+function assertGenuineNfcDeviceId(deviceId) {
+  if (env.isDev) return;
+  const id = String(deviceId || '');
+  if (!id || id.startsWith('sim-')) {
+    throw new AppError(
+      'Genuine NFC tap required. Simulated NFC is not allowed.',
+      400,
+      'NFC_SIMULATED'
+    );
+  }
 }
 
 function sameUserId(a, b) {
@@ -35,12 +50,34 @@ export async function recordCheckpoint({
 }) {
   const deliveryId = await resolveDeliveryId(deliveryIdOrPublic);
   const delivery = await getDeliveryForCheckpoint(deliveryId, userId, checkpoint);
+  assertGenuineNfcDeviceId(deviceId);
   const deviceHash = deviceId ? hashDevice(deviceId) : null;
 
   let existing = await loadCheckpointRow(deliveryId, checkpoint);
 
   if (existing?.confirmed_at) {
-    return mapCheckpoint(existing);
+    const mapped = mapCheckpoint(existing);
+    const handoverType = handoverOtpService.handoverTypeForCheckpoint(checkpoint);
+    const otpPending = await handoverOtpService.isOtpPending(deliveryId, handoverType);
+    const { rows: statusRows } = await pool.query(
+      `SELECT status FROM deliveries WHERE id = $1`,
+      [delivery.id]
+    );
+    const deliveryStatus = statusRows[0]?.status || delivery.status;
+    if (otpPending) {
+      const otpSession = await handoverOtpService.getSession({
+        deliveryId,
+        handoverType,
+        userId,
+      });
+      return {
+        ...mapped,
+        deliveryStatus,
+        otpRequired: true,
+        otpSession,
+      };
+    }
+    return { ...mapped, deliveryStatus, otpRequired: false };
   }
 
   // Traveler pays (or gets 402) on their own device. Actual debit happens
@@ -133,31 +170,31 @@ export async function recordCheckpoint({
     );
   }
 
+  // Mutual NFC confirm no longer advances Collected/Delivered.
+  // Handover Verification OTP must complete first (both parties).
+  let otpSession = null;
   if (record.confirmed_at) {
     try {
-      await applyCheckpointEffects(delivery, checkpoint, userId);
+      otpSession = await handoverOtpService.createSessionAfterNfc({
+        delivery,
+        checkpoint,
+        nfcCheckpointId: record.id,
+        gpsLat: record.gps_lat != null ? Number(record.gps_lat) : gpsLat,
+        gpsLng: record.gps_lng != null ? Number(record.gps_lng) : gpsLng,
+      });
     } catch (err) {
-      const { rows: statusRows } = await pool.query(
-        `SELECT status FROM deliveries WHERE id = $1`,
-        [delivery.id]
+      await pool.query(
+        `UPDATE nfc_checkpoints SET
+           confirmer_id = NULL,
+           confirmed_at = NULL
+         WHERE delivery_id = $1 AND checkpoint = $2::nfc_checkpoint_type`,
+        [deliveryId, checkpoint]
       );
-      const status = statusRows[0]?.status;
-      const effectsApplied = ['collected', 'in_transit', 'delivered'].includes(status);
-      if (!effectsApplied) {
-        await pool.query(
-          `UPDATE nfc_checkpoints SET
-             confirmer_id = NULL,
-             confirmed_at = NULL
-           WHERE delivery_id = $1 AND checkpoint = $2::nfc_checkpoint_type`,
-          [deliveryId, checkpoint]
-        );
-      }
       console.error(
-        `[nfc] checkpoint ${checkpoint} effects failed for ${delivery.public_id}` +
-          (effectsApplied ? ' — confirmation kept (delivery already advanced):' : ' — rolled back confirmation:'),
+        `[nfc] handover OTP create failed for ${delivery.public_id}:`,
         err?.message || err
       );
-      if (!effectsApplied) throw err;
+      throw err;
     }
   }
 
@@ -169,6 +206,8 @@ export async function recordCheckpoint({
   return {
     ...mapped,
     deliveryStatus: freshDelivery[0]?.status || delivery.status,
+    otpRequired: Boolean(record.confirmed_at),
+    otpSession,
   };
 }
 
@@ -201,12 +240,34 @@ async function getDeliveryForCheckpoint(deliveryId, userId, checkpoint) {
     if (!allowed.some((id) => sameUserId(id, userId))) {
       throw new AppError('Not authorized for this checkpoint', 403, 'FORBIDDEN');
     }
+    if (d.status === 'handoff_refused' || d.handoff_refused_at) {
+      throw new AppError(
+        'NFC Checkpoint 2 is not available because the receiver refused the handoff',
+        400,
+        'HANDOFF_REFUSED'
+      );
+    }
+    if (d.disputed || d.status === 'disputed') {
+      throw new AppError(
+        'NFC Checkpoint 2 is not available while this delivery is disputed',
+        400,
+        'NFC_NOT_READY'
+      );
+    }
+    if (!['in_transit', 'collected'].includes(d.status)) {
+      throw new AppError(
+        'NFC Checkpoint 2 is only available while the parcel is with the traveler',
+        400,
+        'NFC_NOT_READY'
+      );
+    }
   }
 
   return d;
 }
 
-async function applyCheckpointEffects(delivery, checkpoint, userId) {
+/** Runs only after both parties confirm the Handover Verification OTP. */
+export async function applyCheckpointEffects(delivery, checkpoint, userId) {
   const publicId = delivery.public_id;
 
   if (checkpoint === 'handoff_sender_traveler') {
@@ -223,7 +284,7 @@ async function applyCheckpointEffects(delivery, checkpoint, userId) {
       deliveryId: delivery.id,
       toStatus: 'collected',
       actorId: userId,
-      note: 'NFC checkpoint 1 — sender/traveler handoff',
+      note: 'Handover OTP verified — sender/traveler collection',
     });
 
     if (delivery.traveler_id && delivery.receiver_id) {
@@ -240,22 +301,22 @@ async function applyCheckpointEffects(delivery, checkpoint, userId) {
       [
         delivery.sender_id,
         'sender',
-        'NFC verification successful',
-        `NFC match confirmed for Trip/Delivery ${publicId}. You and the Traveler verified the same delivery — the Traveler is connected to the correct Sender for this parcel. Status is now Collected.`,
+        'Parcel handed over',
+        `Parcel successfully handed over to Traveler. Delivery ID: ${publicId}. Status is now Collected.`,
         `/shipment/${publicId}`,
       ],
       [
         delivery.traveler_id,
         'traveler',
-        'NFC verification successful',
-        `NFC match confirmed for Trip/Delivery ${publicId}. You and the Sender verified the same delivery — you are connected to the correct Sender for this parcel. Status is now Collected. Mark in transit when you begin travel.`,
+        'Parcel collected',
+        `Parcel successfully collected. Delivery ID: ${publicId}. Status is now Collected. Mark in transit when you begin travel.`,
         `/shipment/${publicId}?traveler=true`,
       ],
       [
         delivery.receiver_id,
         'receiver',
         'Parcel collected',
-        `Your parcel ${publicId} has been collected by the traveler after successful NFC handoff.`,
+        `Your parcel ${publicId} has been collected by the traveler after successful handover verification.`,
         `/receiver-tracking`,
       ],
     ]) {
@@ -278,7 +339,7 @@ async function applyCheckpointEffects(delivery, checkpoint, userId) {
       deliveryId: delivery.id,
       toStatus: 'delivered',
       actorId: userId,
-      note: 'NFC checkpoint 2 — delivery to receiver',
+      note: 'Handover OTP verified — traveler/receiver delivery',
     });
 
     if (delivery.traveler_id) {
@@ -302,8 +363,8 @@ async function applyCheckpointEffects(delivery, checkpoint, userId) {
           userId: delivery.traveler_id,
           role: 'traveler',
           type: 'deliveryStatus',
-          title: 'NFC verification successful',
-          body: `NFC match confirmed for Trip/Delivery ${publicId}. You and the Receiver verified the same delivery — you are handing over the parcel to the correct Receiver for this exact trip/delivery. Status is now Delivered. Escrow released.`,
+          title: 'Parcel handed over',
+          body: `Parcel successfully handed over to Receiver. Delivery ID: ${publicId}. Status is now Delivered. Escrow released.`,
           route: `/shipment/${publicId}?traveler=true`,
         })
         .catch(() => {});
@@ -315,8 +376,8 @@ async function applyCheckpointEffects(delivery, checkpoint, userId) {
           userId: delivery.receiver_id,
           role: 'receiver',
           type: 'deliveryStatus',
-          title: 'NFC verification successful',
-          body: `NFC match confirmed for Trip/Delivery ${publicId}. You and the Traveler verified the same delivery — the Traveler is handing over the parcel to you (the correct Receiver) for this exact trip/delivery. Status is now Delivered. You can leave a review.`,
+          title: 'Parcel received',
+          body: `Parcel successfully received. Delivery ID: ${publicId}. Status is now Delivered. You can leave a review.`,
           route: `/delivery-review?shipmentId=${encodeURIComponent(publicId)}&role=receiver`,
         })
         .catch(() => {});

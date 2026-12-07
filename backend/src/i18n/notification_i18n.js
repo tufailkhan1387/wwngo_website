@@ -26,6 +26,8 @@ const TITLE_KEY_BY_ENGLISH = Object.freeze({
   'Platform fee paid': 'platformFeePaid',
   'New review received': 'newReviewReceived',
   'Parcel collected': 'parcelCollected',
+  'Profile photo approved': 'profilePhotoApproved',
+  'Profile photo not approved': 'profilePhotoNotApproved',
   'New message': 'newMessage',
   '📷 Photo': 'photoMessage',
 });
@@ -209,6 +211,17 @@ function matchBody(english) {
     'A sender wants to send a parcel through you. Please review the request and accept or decline it.'
   ) {
     return { key: 'incomingParcelRequestBody' };
+  }
+
+  if (text === 'Your new profile photo is now visible on WWNGO.') {
+    return { key: 'profilePhotoApprovedBody' };
+  }
+
+  if (
+    text ===
+    'Your profile photo change was not approved. Please upload another photo.'
+  ) {
+    return { key: 'profilePhotoNotApprovedBody' };
   }
 
   if (text === 'New message') return { key: 'newMessage' };

@@ -47,6 +47,10 @@ export const NOTIFICATION_STRINGS = {
     "travelerDidNotRespondBody": "Your request for parcel {id} expired — the traveler did not respond before the deadline.",
     "senderRequestExpiredBody": "A sender request for {id} expired because it was not accepted in time.",
     "newReviewReceivedBody": "{name} left you a {stars} review{shipment}.",
+    "profilePhotoApproved": "Profile photo approved",
+    "profilePhotoNotApproved": "Profile photo not approved",
+    "profilePhotoApprovedBody": "Your new profile photo is now visible on WWNGO.",
+    "profilePhotoNotApprovedBody": "Your profile photo change was not approved. Please upload another photo.",
     "newMessage": "New message",
     "photoMessage": "📷 Photo"
   },

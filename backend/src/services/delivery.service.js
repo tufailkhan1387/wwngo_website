@@ -302,6 +302,9 @@ function mapDelivery(row, photos = []) {
     meetupLocation: row.meetup_location || null,
     chatUnlocked: Boolean(row.chat_unlocked),
     disputed: Boolean(row.disputed) || row.status === 'disputed',
+    handoffRefusedAt: row.handoff_refused_at || null,
+    handoffRefusalReason: row.handoff_refusal_reason || null,
+    handoffRefusalNote: row.handoff_refusal_note || null,
     route: buildRouteLabel(row),
     photos: photos.map(mapPhoto),
     createdAt: row.created_at,
@@ -1313,6 +1316,150 @@ export async function getOpenDispute(user, idOrPublicId) {
     deliveryStatus: delivery.status,
     disputed: Boolean(delivery.disputed) || delivery.status === 'disputed',
   };
+}
+
+const HANDOFF_REFUSAL_REASONS = new Set([
+  'damaged_parcel',
+  'wrong_item',
+  'other',
+]);
+
+const HANDOFF_REFUSAL_LABELS = {
+  damaged_parcel: 'Damaged Parcel',
+  wrong_item: 'Wrong Item / Parcel',
+  other: 'Other Reason',
+};
+
+/**
+ * Receiver refuses Traveler→Receiver handoff before NFC 2 completes.
+ * Does not cancel, refund, or return the parcel — status only.
+ */
+export async function refuseHandoff(user, idOrPublicId, { reason, note } = {}) {
+  const reasonCode = String(reason || '').trim().toLowerCase();
+  if (!HANDOFF_REFUSAL_REASONS.has(reasonCode)) {
+    throw new AppError(
+      'Select a valid refusal reason',
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  const noteText = String(note || '').trim();
+  if (reasonCode === 'other' && noteText.length < 3) {
+    throw new AppError(
+      'Please describe the issue for Other Reason',
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  const delivery = await resolveDeliveryForParticipant(user, idOrPublicId);
+
+  if (!sameParticipant(user.id, delivery.receiver_id)) {
+    throw new AppError(
+      'Only the assigned receiver can refuse this handoff',
+      403,
+      'FORBIDDEN'
+    );
+  }
+
+  const status = String(delivery.status || '');
+  if (status === 'handoff_refused' || delivery.handoff_refused_at) {
+    throw new AppError(
+      'Handoff was already refused for this delivery',
+      409,
+      'HANDOFF_ALREADY_REFUSED'
+    );
+  }
+  if (status === 'delivered') {
+    throw new AppError(
+      'Cannot refuse handoff after delivery is completed',
+      400,
+      'INVALID_STATUS'
+    );
+  }
+  if (status === 'cancelled' || status === 'disputed' || delivery.disputed) {
+    throw new AppError(
+      'Handoff cannot be refused for this delivery',
+      400,
+      'INVALID_STATUS'
+    );
+  }
+  if (!['collected', 'in_transit'].includes(status)) {
+    throw new AppError(
+      'Handoff can only be refused after the parcel is with the traveler',
+      400,
+      'INVALID_STATUS'
+    );
+  }
+
+  const reasonLabel = HANDOFF_REFUSAL_LABELS[reasonCode] || reasonCode;
+  const historyNote = noteText
+    ? `${reasonLabel}: ${noteText}`
+    : reasonLabel;
+
+  const updated = await deliveryState.transitionDelivery({
+    deliveryId: delivery.id,
+    toStatus: 'handoff_refused',
+    actorId: user.id,
+    note: historyNote,
+    extraSets: {
+      handoff_refusal_reason: reasonCode,
+      handoff_refusal_note: noteText || null,
+    },
+  });
+
+  const publicId = delivery.public_id;
+  const reasonLine = noteText
+    ? `${reasonLabel}. Note: ${noteText}`
+    : reasonLabel;
+
+  for (const [uid, role, title, body, route] of [
+    [
+      delivery.sender_id,
+      'sender',
+      'Handoff Refused',
+      `Parcel ${publicId}: the receiver refused the traveler handoff. Reason: ${reasonLine}`,
+      `/shipment/${publicId}`,
+    ],
+    [
+      delivery.traveler_id,
+      'traveler',
+      'Handoff Refused',
+      `Parcel ${publicId}: the receiver refused the handoff. Reason: ${reasonLine}`,
+      `/shipment/${publicId}?traveler=true`,
+    ],
+    [
+      delivery.receiver_id,
+      'receiver',
+      'Handoff refusal submitted',
+      `You refused the handoff for parcel ${publicId}. Reason: ${reasonLine}`,
+      `/receiver-tracking`,
+    ],
+  ]) {
+    if (!uid) continue;
+    await notificationCreateService
+      .createNotification({
+        userId: uid,
+        role,
+        type: 'deliveryStatus',
+        title,
+        body,
+        route,
+      })
+      .catch(() => {});
+  }
+
+  const photos = await deliveryRepository.listPhotosForDelivery(delivery.id);
+  return mapDelivery(
+    {
+      ...updated,
+      sender_name: delivery.sender_name,
+      traveler_name: delivery.traveler_name,
+      receiver_name: delivery.receiver_name,
+    },
+    photos
+  );
 }
 
 function sameParticipant(a, b) {

@@ -136,6 +136,25 @@ router.post(
   walletController.withdraw
 );
 
+// ── Saved Payment Methods (cards) ──
+router.get('/saved-cards', walletController.listSavedCards);
+router.post('/saved-cards/setup-intent', walletController.createCardSetupIntent);
+router.post(
+  '/saved-cards/pay',
+  body('amountCents').isInt({ gt: 0 }),
+  body('paymentMethodId').isString().trim().notEmpty(),
+  body('role').optional().isIn(['sender', 'traveler', 'receiver']),
+  optionalCurrencyBody('currency'),
+  validate,
+  walletController.payWithSavedCard
+);
+router.delete(
+  '/saved-cards/:paymentMethodId',
+  param('paymentMethodId').isString().trim().notEmpty(),
+  validate,
+  walletController.deleteSavedCard
+);
+
 router.get('/connect/status', walletController.getConnectStatus);
 
 router.post(

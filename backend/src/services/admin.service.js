@@ -3,9 +3,30 @@ import { AppError } from '../utils/errors.js';
 import { hashPassword } from '../utils/password.js';
 import * as escrowService from './escrow.service.js';
 import { isFcmConfigured, sendPushToUser } from './fcm.service.js';
+import * as notificationCreateService from './notification_create.service.js';
 import * as notificationRepository from '../repositories/notification.repository.js';
 import { publish } from './notification_hub.js';
 import { mapNotification } from './notification.service.js';
+
+function _notificationRoleForUser(user) {
+  const role = String(user?.role || '').toLowerCase();
+  return ['sender', 'traveler', 'receiver'].includes(role) ? role : 'sender';
+}
+
+/** In-app + FCM alert after Admin avatar review (non-fatal). */
+async function _notifyAvatarReviewResult(user, { approved }) {
+  const role = _notificationRoleForUser(user);
+  await notificationCreateService.createNotification({
+    userId: user.id,
+    role,
+    type: approved ? 'profilePhotoApproved' : 'profilePhotoRejected',
+    title: approved ? 'Profile photo approved' : 'Profile photo not approved',
+    body: approved
+      ? 'Your new profile photo is now visible on WWNGO.'
+      : 'Your profile photo change was not approved. Please upload another photo.',
+    route: `/edit-profile?role=${role}`,
+  });
+}
 
 export async function listUsers({ limit = 50, offset = 0 } = {}) {
   const { rows } = await pool.query(
@@ -131,21 +152,83 @@ async function _resolveUserId(userId) {
   return rows[0].id;
 }
 
-/** List users with a pending profile photo awaiting Admin review. */
-export async function listPendingAvatarRequests({ limit = 50, offset = 0 } = {}) {
-  const { rows } = await pool.query(
-    `SELECT
-       id, name, email, phone, role,
-       avatar_url, pending_avatar_url, avatar_review_status,
-       pending_avatar_submitted_at, updated_at, created_at
-     FROM users
-     WHERE pending_avatar_url IS NOT NULL
-       AND avatar_review_status = 'pending'
-     ORDER BY pending_avatar_submitted_at DESC NULLS LAST, updated_at DESC
-     LIMIT $1 OFFSET $2`,
-    [limit, offset]
-  );
-  return rows;
+/**
+ * List profile photo review requests for Admin.
+ * status: 'pending' (default) | 'all' (pending + approved + rejected)
+ */
+export async function listPendingAvatarRequests({
+  limit = 50,
+  offset = 0,
+  status = 'pending',
+  q = '',
+  sort = 'newest',
+} = {}) {
+  const params = [];
+  const filters = [];
+
+  const normalizedStatus = String(status || 'pending').toLowerCase();
+  if (normalizedStatus === 'all') {
+    filters.push(`avatar_review_status IN ('pending', 'approved', 'rejected')`);
+  } else {
+    filters.push(`pending_avatar_url IS NOT NULL`);
+    filters.push(`avatar_review_status = 'pending'`);
+  }
+
+  const needle = String(q || '').trim();
+  if (needle) {
+    params.push(`%${needle}%`);
+    filters.push(
+      `(name ILIKE $${params.length} OR email ILIKE $${params.length} OR COALESCE(phone, '') ILIKE $${params.length})`
+    );
+  }
+
+  const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+  const orderDir = String(sort || 'newest').toLowerCase() === 'oldest' ? 'ASC' : 'DESC';
+  const orderBy = `
+    ORDER BY
+      COALESCE(pending_avatar_submitted_at, updated_at) ${orderDir} NULLS LAST,
+      updated_at ${orderDir}`;
+
+  params.push(limit, offset);
+  const limitIdx = params.length - 1;
+  const offsetIdx = params.length;
+
+  const [listResult, filteredCountResult, pendingCountResult, allCountResult] =
+    await Promise.all([
+      pool.query(
+        `SELECT
+           id, name, email, phone, role,
+           avatar_url, pending_avatar_url, avatar_review_status,
+           pending_avatar_submitted_at, updated_at, created_at
+         FROM users
+         ${where}
+         ${orderBy}
+         LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        params
+      ),
+      pool.query(
+        `SELECT COUNT(*)::int AS total FROM users ${where}`,
+        params.slice(0, -2)
+      ),
+      pool.query(
+        `SELECT COUNT(*)::int AS total
+         FROM users
+         WHERE pending_avatar_url IS NOT NULL
+           AND avatar_review_status = 'pending'`
+      ),
+      pool.query(
+        `SELECT COUNT(*)::int AS total
+         FROM users
+         WHERE avatar_review_status IN ('pending', 'approved', 'rejected')`
+      ),
+    ]);
+
+  return {
+    requests: listResult.rows,
+    total: filteredCountResult.rows[0]?.total ?? 0,
+    pendingTotal: pendingCountResult.rows[0]?.total ?? 0,
+    allTotal: allCountResult.rows[0]?.total ?? 0,
+  };
 }
 
 /** Promote pending profile photo to the live avatar (Admin approval). */
@@ -175,10 +258,7 @@ export async function approvePendingAvatar(userId) {
 
   const user = rows[0];
   try {
-    await sendPushToUser(user.id, {
-      title: 'Profile photo approved',
-      body: 'Your new profile photo is now visible on WWNGO.',
-    });
+    await _notifyAvatarReviewResult(user, { approved: true });
   } catch (_) {
     // Non-fatal — approval already persisted.
   }
@@ -212,10 +292,7 @@ export async function rejectPendingAvatar(userId) {
 
   const user = rows[0];
   try {
-    await sendPushToUser(user.id, {
-      title: 'Profile photo not approved',
-      body: 'Your profile photo change was not approved. Please upload another photo.',
-    });
+    await _notifyAvatarReviewResult(user, { approved: false });
   } catch (_) {
     // Non-fatal — rejection already persisted.
   }

@@ -141,3 +141,12 @@ export const getOpenDispute = asyncHandler(async (req, res) => {
   const data = await deliveryService.getOpenDispute(req.user, req.params.id);
   res.json({ success: true, data });
 });
+
+export const refuseHandoff = asyncHandler(async (req, res) => {
+  const data = await deliveryService.refuseHandoff(
+    req.user,
+    req.params.id,
+    req.body || {}
+  );
+  res.status(200).json({ success: true, data });
+});
