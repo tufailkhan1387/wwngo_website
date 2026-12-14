@@ -18,7 +18,7 @@ export default defineConfig({
       '/api': {
         target: 'https://wwngo.com/backend',
         changeOrigin: true,
-        secure: false,
+        secure: true,
       },
     },
   },
