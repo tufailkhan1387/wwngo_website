@@ -178,5 +178,6 @@ export async function removeDeviceToken(userId, token) {
 }
 
 export function isFcmConfigured() {
+  // Prefer FCM_SERVICE_ACCOUNT_PATH (Firebase Admin) over legacy server key.
   return Boolean(getMessagingClient() || env.fcm?.serverKey);
 }

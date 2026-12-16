@@ -169,7 +169,7 @@ async function startServer() {
 
   const { isFcmConfigured } = await import('./services/fcm.service.js');
   if (isFcmConfigured()) {
-    console.log('Firebase push notifications enabled.');
+    console.log('Firebase push notifications enabled (Admin SDK).');
   } else {
     console.warn('FCM: set FCM_SERVICE_ACCOUNT_PATH in .env for push delivery.');
   }

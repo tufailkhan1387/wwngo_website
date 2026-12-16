@@ -208,9 +208,14 @@ export async function sendMessage(userId, conversationId, body) {
     readAt: null,
   });
   const mapped = mapMessage(message, userId);
+  const recipientId = peerId(row, userId);
 
-  // Chat live updates use FCM (not Socket.io). Always push so an open thread
-  // can resync via the foreground handler.
+  // Instant delivery for open threads (all roles). Clients derive isMine from senderId.
+  const livePayload = { ...mapped, isMine: false };
+  emitToConversation(conversationId, 'chat_message', livePayload);
+  if (recipientId) emitToUser(recipientId, 'chat_message', livePayload);
+
+  // FCM for background / killed app; open threads prefer the socket path above.
   void notifyChatRecipient({
     conversation: row,
     senderId: userId,

@@ -16,9 +16,9 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        target: 'https://wwngo.com/backend',
+        target: 'http://172.16.11.21:3000',
         changeOrigin: true,
-        secure: true,
+        secure: false,
       },
     },
   },
