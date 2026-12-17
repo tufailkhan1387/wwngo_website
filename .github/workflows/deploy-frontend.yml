@@ -42,11 +42,35 @@ jobs:
           echo "VITE_API_URL=$VITE_API_URL"
           npm run build
 
+      # GitHub runners sometimes hit "Timeout (control socket)" with host FTP.
+      # Raise timeout + allow 2 retries for transient firewall/network stalls.
       - name: Upload to server via FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
+          port: 21
+          protocol: ftp
+          security: loose
+          timeout: 180000
+          log-level: verbose
+          local-dir: ./frontend/dist/
+          server-dir: ${{ vars.FTP_SERVER_DIR || 'public_html/' }}
+        continue-on-error: true
+        id: ftp_upload
+
+      - name: Retry FTP upload
+        if: steps.ftp_upload.outcome == 'failure'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          port: 21
+          protocol: ftp
+          security: loose
+          timeout: 180000
+          log-level: verbose
           local-dir: ./frontend/dist/
           server-dir: ${{ vars.FTP_SERVER_DIR || 'public_html/' }}
